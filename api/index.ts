@@ -197,30 +197,49 @@ app.post(["/api/parse-document", "/parse-document"], async (req, res) => {
 ตอบกลับเฉพาะ JSON array เท่านั้น ห้ามใส่ข้อความอธิบายใดๆ นอกเหนือจาก JSON array`;
     }
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3.6-flash",
-      contents: [
-        {
-          role: "user",
-          parts: [
+    let responseText = "";
+    const modelsToTry = ["gemini-2.5-flash", "gemini-1.5-flash", "gemini-2.0-flash"];
+    let lastError: any = null;
+
+    for (const modelName of modelsToTry) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: [
             {
-              inlineData: {
-                mimeType: effectiveMime,
-                data: cleanBase64,
-              },
-            },
-            {
-              text: prompt,
+              role: "user",
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: effectiveMime,
+                    data: cleanBase64,
+                  },
+                },
+                {
+                  text: prompt,
+                },
+              ],
             },
           ],
-        },
-      ],
-      config: {
-        responseMimeType: "application/json",
-      },
-    });
+          config: {
+            responseMimeType: "application/json",
+          },
+        });
 
-    const responseText = response.text || "";
+        responseText = response.text || "";
+        if (responseText) {
+          lastError = null;
+          break;
+        }
+      } catch (err) {
+        lastError = err;
+        console.warn(`Model ${modelName} failed, trying next fallback:`, err);
+      }
+    }
+
+    if (lastError && !responseText) {
+      throw lastError;
+    }
 
     const safeParseJSON = (rawText: string): any[] => {
       if (!rawText) return [];
