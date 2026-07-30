@@ -389,7 +389,17 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
             }),
           });
 
-          const data = await res.json();
+          const responseText = await res.text();
+          let data: any = {};
+          try {
+            data = JSON.parse(responseText);
+          } catch (e) {
+            if (!res.ok) {
+              throw new Error(`ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์อ่านไฟล์ได้ (${res.status}): โปรดตรวจสอบว่าได้ตั้งค่า GEMINI_API_KEY ใน Vercel แล้ว`);
+            }
+            throw new Error('ตอบกลับจากเซิร์ฟเวอร์อยู่ในรูปแบบที่ไม่ถูกต้อง');
+          }
+
           if (!res.ok || !data.success) {
             throw new Error(data.error || 'ไม่สามารถวิเคราะห์ไฟล์ด้วย Gemini AI ได้');
           }
