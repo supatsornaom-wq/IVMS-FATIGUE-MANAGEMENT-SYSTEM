@@ -1,0 +1,12 @@
+@import "tailwindcss";
+
+@layer base {
+  * {
+    font-family: 'TH SarabunPSK', 'TH Sarabun New', 'Sarabun', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  }
+  body {
+    font-family: 'TH SarabunPSK', 'TH Sarabun New', 'Sarabun', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+    background-color: #f8fafc;
+    color: #0f172a;
+  }
+}

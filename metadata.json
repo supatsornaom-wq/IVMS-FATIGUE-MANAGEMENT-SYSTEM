@@ -1,0 +1,8 @@
+{
+  "name": "Remix ระบบบริหารจัดการระบบ IVMS และ FATIGUE MANAGEMENT",
+  "description": "ระบบบริหารจัดการระบบ IVMS และ Fatigue Management สรุปผลสถิติการเกิด Alarm, พฤติกรรมการขับขี่ และระบบติดตามรถขนส่ง",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
