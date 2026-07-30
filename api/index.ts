@@ -14,6 +14,8 @@ import {
 
 dotenv.config();
 
+export const maxDuration = 60; // Max duration for Vercel Serverless Function (60 seconds)
+
 const app = express();
 
 app.use(express.json({ limit: "50mb" }));
