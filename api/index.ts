@@ -198,7 +198,7 @@ app.post(["/api/parse-document", "/parse-document"], async (req, res) => {
     }
 
     let responseText = "";
-    const modelsToTry = ["gemini-2.5-flash", "gemini-1.5-flash", "gemini-2.0-flash"];
+    const modelsToTry = ["gemini-2.0-flash", "gemini-1.5-flash"];
     let lastError: any = null;
 
     for (const modelName of modelsToTry) {

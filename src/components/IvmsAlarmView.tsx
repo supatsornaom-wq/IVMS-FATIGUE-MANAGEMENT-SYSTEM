@@ -11,6 +11,7 @@ import {
   normalizeYearValue,
   inferMissingDriverNamesPass,
 } from '../utils/alarmUtils';
+import { parseDocumentUnified } from '../utils/documentParser';
 import {
   Search,
   Filter,
@@ -247,181 +248,57 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
     setIsParsing(true);
     setParseError(null);
 
-    const ext = file.name.split('.').pop()?.toLowerCase();
-
     try {
-      if (ext === 'xlsx' || ext === 'xls' || ext === 'csv' || ext === 'tsv') {
-        const reader = new FileReader();
-        reader.onload = async (evt) => {
-          try {
-            const bstr = evt.target?.result;
-            const workbook = XLSX.read(bstr, { type: 'binary' });
-            const allParsedRows: IvmsAlarmRecord[] = [];
-            let globalIdx = 0;
+      const rawRecords = await parseDocumentUnified(file, systemName);
 
-            for (const sheetName of workbook.SheetNames) {
-              const worksheet = workbook.Sheets[sheetName];
-              const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet);
-              if (!jsonRows || jsonRows.length === 0) continue;
-
-              jsonRows.forEach((row) => {
-                const rawEv = row['EVENT (เหตุการณ์)'] || row['EVENT'] || row['event'] || row['เหตุการณ์'] || row['รายการ'];
-                if (isExcludedAlarmEvent(rawEv)) return;
-
-                const rawEventId = row['Event ID'] || row['EventID'] || row['eventId'] || row['event_id'] || row['ID'] || row['ID เหตุการณ์'] || row['เลขที่ Event ID'] || row['EventId'] || row['ID_EVENT'] || row['Event_ID'] || row['Incident ID'] || row['เลขที่'];
-                const cleanEventId = rawEventId !== undefined && rawEventId !== null && String(rawEventId).trim() !== '' && String(rawEventId).trim() !== '-' ? String(rawEventId).trim() : undefined;
-
-                const year = normalizeYearValue(row['YEAR'] || row['year'] || row['ปี'] || row['Year']);
-                const monthInfo = normalizeMonthNameAndNo(row['Month'] || row['month'] || row['เดือน'] || row['Month No.'] || row['monthNo']);
-                
-                const rawDriver = row['Driver'] || row['driverName'] || row['driver'] || row['Driver Name'] || row['พขร.'] || row['พขร'] || row['คนขับ'] || row['ชื่อ-นามสกุล'] || row['ชื่อ พขร.'] || row['ชื่อคนขับ'];
-                const rawTitle = row['คำนำหน้า'] || row['Title'] || row['Prefix'];
-                const rawFirst = row['ชื่อ'] || row['FirstName'] || row['First Name'];
-                const rawLast = row['นามสกุล'] || row['LastName'] || row['Last Name'];
-                const driverName = normalizeDriverName(rawDriver, rawTitle, rawFirst, rawLast);
-
-                const rawPlate = row['Plate'] || row['plate'] || row['vehiclePlate'] || row['ทะเบียน'] || row['ทะเบียนรถ'] || row['ป้ายทะเบียน'];
-                const plate = normalizeVehiclePlate(rawPlate);
-
-                const rawGroup = row['Contract group'] || row['contractGroup'] || row['กลุ่มสัญญา'] || row['สัญญา'] || row['Contract'] || row['Group'] || sheetName;
-                const contractGroup = normalizeContractGroupUtil(String(rawGroup || ''), `${sheetName} ${plate} ${driverName}`);
-
-                const rawEvent = row['EVENT (เหตุการณ์)'] || row['EVENT'] || row['event'] || row['เหตุการณ์'] || row['รายการ'] || 'เหตุการณ์ทั่วไป';
-                const event = normalizeEventNameUtil(rawEvent);
-                const alarmType = getAlarmTypeForEvent(event, systemName);
-                const totalAlarm = Number(
-                  row['Total alarm (จำนวนครั้ง)'] || row['Total alarm'] || row['totalAlarm'] || row['จำนวนครั้ง'] || row['Total'] || row['Count'] || 1
-                );
-
-                globalIdx++;
-                allParsedRows.push({
-                  id: `IVMS-IMP-${Date.now()}-${globalIdx}`,
-                  eventId: cleanEventId,
-                  no: globalIdx,
-                  monthNo: monthInfo.monthNo,
-                  month: monthInfo.month,
-                  year,
-                  contractGroup,
-                  alarmType,
-                  event,
-                  totalAlarm,
-                  plate: plate !== '-' ? plate : undefined,
-                  driverName: driverName !== '-' ? driverName : undefined,
-                });
-              });
-            }
-
-            if (allParsedRows.length === 0) {
-              console.warn('XLSX parsed 0 rows, sending to Gemini AI parser...');
-              await parseFileWithGemini(file);
-              return;
-            }
-
-            const fleetList = systemName === 'FATIGUE' ? SHEStorage.getFatigueVehicleFleet() : SHEStorage.getVehicleFleet();
-            const inferredExcelRows = inferMissingDriverNamesPass(allParsedRows, fleetList, dataList);
-            setRawImportedRecords(inferredExcelRows);
-            setIsImportModalOpen(true);
-          } catch (excelErr: any) {
-            console.warn('Excel direct parse error, attempting Gemini AI parse...', excelErr);
-            await parseFileWithGemini(file);
-          } finally {
-            setIsParsing(false);
-          }
-        };
-        reader.readAsBinaryString(file);
-      } else {
-        // Send ALL other file formats (.pdf, .doc, .docx, .txt, .json, .png, .jpg, .jpeg, .webp, etc.) to Gemini AI
-        await parseFileWithGemini(file);
-        setIsParsing(false);
+      if (!rawRecords || rawRecords.length === 0) {
+        throw new Error('ไม่พบรายการข้อมูลสถิติ Alarm ในไฟล์ที่แนบ');
       }
+
+      const formatted: IvmsAlarmRecord[] = rawRecords
+        .filter((r: any) => !isExcludedAlarmEvent(r.event))
+        .map((r: any, idx: number) => {
+          const rawEvId = r.eventId || r.event_id || r['Event ID'] || r['EventID'] || r['ID'] || r['ID เหตุการณ์'] || r['เลขที่ Event ID'];
+          const cleanEventId = rawEvId !== undefined && rawEvId !== null && String(rawEvId).trim() !== '' && !String(rawEvId).startsWith('IVMS-') && String(rawEvId).trim() !== '-' ? String(rawEvId).trim() : undefined;
+
+          const event = normalizeEventNameUtil(r.event || 'รายการจากการสแกนเอกสาร');
+          const alarmType = r.alarmType || getAlarmTypeForEvent(event, systemName);
+          const driverName = normalizeDriverName(r.driverName, r.title, r.firstName, r.lastName);
+          const plate = normalizeVehiclePlate(r.plate || r.vehiclePlate);
+          const mInfo = normalizeMonthNameAndNo(r.monthNo || r.month);
+          const year = normalizeYearValue(r.year);
+
+          return {
+            id: `IVMS-AI-${Date.now()}-${idx}`,
+            eventId: cleanEventId,
+            no: idx + 1,
+            monthNo: mInfo.monthNo,
+            month: mInfo.month,
+            year,
+            contractGroup: normalizeContractGroupUtil(r.contractGroup, `${plate} ${driverName}`),
+            alarmType,
+            event,
+            totalAlarm: Number(r.totalAlarm) || 1,
+            plate: plate !== '-' ? plate : undefined,
+            driverName: driverName !== '-' ? driverName : undefined,
+          };
+        });
+
+      if (formatted.length === 0) {
+        throw new Error('ไม่พบรายการข้อมูลสถิติ Alarm ในไฟล์ที่แนบ');
+      }
+
+      const fleetList = systemName === 'FATIGUE' ? SHEStorage.getFatigueVehicleFleet() : SHEStorage.getVehicleFleet();
+      const inferredFormatted = inferMissingDriverNamesPass(formatted, fleetList, dataList);
+      setRawImportedRecords(inferredFormatted);
+      setIsImportModalOpen(true);
     } catch (err: any) {
       console.error('File Upload Error:', err);
       setParseError(err.message || 'เกิดข้อผิดพลาดในการอ่านไฟล์');
-      setIsParsing(false);
     } finally {
+      setIsParsing(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
-  };
-
-  const parseFileWithGemini = async (file: File) => {
-    return new Promise<void>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        try {
-          const base64Data = reader.result as string;
-          const res = await fetch('/api/parse-document', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              fileData: base64Data,
-              fileName: file.name,
-              mimeType: file.type || 'application/octet-stream',
-              systemName,
-            }),
-          });
-
-          const responseText = await res.text();
-          let data: any = {};
-          try {
-            data = JSON.parse(responseText);
-          } catch (e) {
-            if (!res.ok) {
-              throw new Error(`ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์อ่านไฟล์ได้ (${res.status}): โปรดตรวจสอบว่าได้ตั้งค่า GEMINI_API_KEY ใน Vercel แล้ว`);
-            }
-            throw new Error('ตอบกลับจากเซิร์ฟเวอร์อยู่ในรูปแบบที่ไม่ถูกต้อง');
-          }
-
-          if (!res.ok || !data.success) {
-            throw new Error(data.error || 'ไม่สามารถวิเคราะห์ไฟล์ด้วย Gemini AI ได้');
-          }
-
-          const rawRecords = data.records || [];
-          const formatted: IvmsAlarmRecord[] = rawRecords
-            .filter((r: any) => !isExcludedAlarmEvent(r.event))
-            .map((r: any, idx: number) => {
-              const rawEvId = r.eventId || r.event_id || r['Event ID'] || r['EventID'] || r['ID'] || r['ID เหตุการณ์'] || r['เลขที่ Event ID'];
-              const cleanEventId = rawEvId !== undefined && rawEvId !== null && String(rawEvId).trim() !== '' && !String(rawEvId).startsWith('IVMS-') && String(rawEvId).trim() !== '-' ? String(rawEvId).trim() : undefined;
-
-              const event = normalizeEventNameUtil(r.event || 'รายการจากการสแกนเอกสาร');
-              const alarmType = r.alarmType || getAlarmTypeForEvent(event, systemName);
-              const driverName = normalizeDriverName(r.driverName, r.title, r.firstName, r.lastName);
-              const plate = normalizeVehiclePlate(r.plate || r.vehiclePlate);
-              const mInfo = normalizeMonthNameAndNo(r.monthNo || r.month);
-              const year = normalizeYearValue(r.year);
-
-              return {
-                id: `IVMS-AI-${Date.now()}-${idx}`,
-                eventId: cleanEventId,
-                no: idx + 1,
-                monthNo: mInfo.monthNo,
-                month: mInfo.month,
-                year,
-                contractGroup: normalizeContractGroupUtil(r.contractGroup, `${plate} ${driverName}`),
-                alarmType,
-                event,
-                totalAlarm: Number(r.totalAlarm) || 1,
-                plate: plate !== '-' ? plate : undefined,
-                driverName: driverName !== '-' ? driverName : undefined,
-              };
-            });
-
-          if (formatted.length === 0) {
-            throw new Error('ไม่พบรายการข้อมูลสถิติ Alarm ในไฟล์ที่แนบ');
-          }
-
-          const fleetList = systemName === 'FATIGUE' ? SHEStorage.getFatigueVehicleFleet() : SHEStorage.getVehicleFleet();
-          const inferredFormatted = inferMissingDriverNamesPass(formatted, fleetList, dataList);
-          setRawImportedRecords(inferredFormatted);
-          setIsImportModalOpen(true);
-          resolve();
-        } catch (err: any) {
-          setParseError(err.message || 'เกิดข้อผิดพลาดขณะวิเคราะห์ข้อมูลจากไฟล์');
-          reject(err);
-        }
-      };
-      reader.onerror = (e) => reject(e);
-      reader.readAsDataURL(file);
-    });
   };
 
   const handleConfirmImport = () => {
