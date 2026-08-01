@@ -33,6 +33,7 @@ import { INITIAL_VEHICLE_FLEET } from '../data/ivmsData';
 import { exportToExcel } from '../utils/excelExporter';
 import { SHEStorage } from '../utils/storage';
 import { normalizePlateValue, normalizeContractGroup } from '../utils/alarmUtils';
+import { parseDocumentUnified } from '../utils/documentParser';
 
 interface VehicleFleetViewProps {
   vehicles?: VehicleFleetItem[];
@@ -113,137 +114,40 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
     setIsParsing(true);
     setParseError(null);
 
-    const ext = file.name.split('.').pop()?.toLowerCase();
-
     try {
-      if (ext === 'xlsx' || ext === 'xls' || ext === 'csv' || ext === 'tsv') {
-        const reader = new FileReader();
-        reader.onload = async (evt) => {
-          try {
-            const bstr = evt.target?.result;
-            const workbook = XLSX.read(bstr, { type: 'binary' });
-            const allParsedFleet: VehicleFleetItem[] = [];
+      const rawRecords = await parseDocumentUnified(file, 'FLEET');
 
-            for (const sheetName of workbook.SheetNames) {
-              const worksheet = workbook.Sheets[sheetName];
-              const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet);
-              if (!jsonRows || jsonRows.length === 0) continue;
+      const formatted: VehicleFleetItem[] = rawRecords
+        .map((r) => {
+          const plate = normalizePlateValue(r.plate || '');
+          if (!plate || plate === '-') return null;
 
-              jsonRows.forEach((row) => {
-                const rawPlate = row['Plate'] || row['plate'] || row['ทะเบียน'] || row['ทะเบียนรถ'] || row['ป้ายทะเบียน'];
-                const plate = normalizePlateValue(String(rawPlate || ''));
-                if (!plate || plate === '-') return;
+          return {
+            plate,
+            type: r.type || 'รถหัวลากเทรลเลอร์',
+            contractGroup: normalizeContractGroup(r.contractGroup || '', plate),
+            driverName: String(r.driverName || '').trim(),
+            totalMileageKm: Number(r.totalMileageKm) || 0,
+            totalAlarms: 0,
+            lastInspectionDate: new Date().toISOString().split('T')[0],
+            status: (r.status as any) || 'พร้อมใช้งาน',
+          };
+        })
+        .filter(Boolean) as VehicleFleetItem[];
 
-                const rawDriver = row['Driver'] || row['driverName'] || row['driver'] || row['พขร.'] || row['พขร'] || row['ชื่อ พขร.'] || row['ชื่อคนขับ'] || '';
-                const rawType = row['Type'] || row['type'] || row['ประเภทรถ'] || row['หมวดหมู่'] || 'รถหัวลากเทรลเลอร์';
-                const rawGroup = row['Contract group'] || row['contractGroup'] || row['กลุ่มสัญญา'] || row['สัญญา'] || 'COD-CLEAN/FUEL-SOUTH';
-                const rawMileage = Number(row['totalMileageKm'] || row['เลขไมล์'] || row['ไมล์สะสม'] || row['Mileage'] || 0);
-
-                allParsedFleet.push({
-                  plate,
-                  type: rawType,
-                  contractGroup: normalizeContractGroup(rawGroup, sheetName),
-                  driverName: String(rawDriver || '').trim(),
-                  totalMileageKm: rawMileage,
-                  totalAlarms: 0,
-                  lastInspectionDate: new Date().toISOString().split('T')[0],
-                  status: 'พร้อมใช้งาน',
-                });
-              });
-            }
-
-            if (allParsedFleet.length === 0) {
-              await parseFleetWithGemini(file);
-              return;
-            }
-
-            setRawImportedFleet(allParsedFleet);
-            setIsImportModalOpen(true);
-          } catch (excelErr) {
-            await parseFleetWithGemini(file);
-          } finally {
-            setIsParsing(false);
-          }
-        };
-        reader.readAsBinaryString(file);
-      } else {
-        await parseFleetWithGemini(file);
-        setIsParsing(false);
+      if (formatted.length === 0) {
+        throw new Error('ไม่พบข้อมูลรายการทะเบียนรถในไฟล์ที่แนบ');
       }
+
+      setRawImportedFleet(formatted);
+      setIsImportModalOpen(true);
     } catch (err: any) {
+      console.error('Fleet file upload error:', err);
       setParseError(err.message || 'เกิดข้อผิดพลาดในการอ่านไฟล์');
-      setIsParsing(false);
     } finally {
+      setIsParsing(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
-  };
-
-  const parseFleetWithGemini = async (file: File) => {
-    return new Promise<void>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        try {
-          const base64Data = reader.result as string;
-          const res = await fetch('/api/parse-document', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              fileData: base64Data,
-              fileName: file.name,
-              mimeType: file.type || 'application/octet-stream',
-              systemName: 'FLEET',
-            }),
-          });
-
-          const responseText = await res.text();
-          let data: any = {};
-          try {
-            data = JSON.parse(responseText);
-          } catch (e) {
-            if (!res.ok) {
-              throw new Error(`ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์อ่านไฟล์ได้ (${res.status}): โปรดตรวจสอบว่าได้ตั้งค่า GEMINI_API_KEY ใน Vercel แล้ว`);
-            }
-            throw new Error('ตอบกลับจากเซิร์ฟเวอร์อยู่ในรูปแบบที่ไม่ถูกต้อง');
-          }
-
-          if (!res.ok || !data.success) {
-            throw new Error(data.error || 'ไม่สามารถวิเคราะห์ไฟล์ยานพาหนะด้วย Gemini AI ได้');
-          }
-
-          const rawRecords = data.records || [];
-          const formatted: VehicleFleetItem[] = rawRecords
-            .map((r: any) => {
-              const plate = normalizePlateValue(r.plate || '');
-              if (!plate || plate === '-') return null;
-
-              return {
-                plate,
-                type: r.type || 'รถหัวลากเทรลเลอร์',
-                contractGroup: normalizeContractGroup(r.contractGroup || '', plate),
-                driverName: String(r.driverName || '').trim(),
-                totalMileageKm: Number(r.totalMileageKm) || 0,
-                totalAlarms: 0,
-                lastInspectionDate: new Date().toISOString().split('T')[0],
-                status: r.status || 'พร้อมใช้งาน',
-              };
-            })
-            .filter(Boolean);
-
-          if (formatted.length === 0) {
-            throw new Error('ไม่พบข้อมูลรายการทะเบียนรถในไฟล์ที่แนบ');
-          }
-
-          setRawImportedFleet(formatted);
-          setIsImportModalOpen(true);
-          resolve();
-        } catch (err: any) {
-          setParseError(err.message || 'เกิดข้อผิดพลาดขณะวิเคราะห์ไฟล์');
-          reject(err);
-        }
-      };
-      reader.onerror = (e) => reject(e);
-      reader.readAsDataURL(file);
-    });
   };
 
   const handleConfirmFleetImport = () => {

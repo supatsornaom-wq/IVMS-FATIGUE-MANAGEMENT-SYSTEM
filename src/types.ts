@@ -243,6 +243,7 @@ export interface InspectionChecklistCategory {
 export interface IvmsAlarmRecord {
   id: string;
   eventId?: string;
+  eventDate?: string;
   no: number;
   monthNo: number;
   month: string;
@@ -291,6 +292,7 @@ export interface AlarmLocationHotspot {
 export interface TruckAlarmRecord {
   id: string;
   eventId?: string;
+  eventDate?: string;
   no?: number;
   monthNo: number; // 1 - 12
   month: string; // JAN, FEB, MAR, APR, MAY, JUN, JUL, AUG, SEP, OCT, NOV, DEC
@@ -345,6 +347,21 @@ export interface InvestigationReport {
   sheOfficerName: string; // เจ้าหน้าที่ จป.วิชาชีพ
   transportManagerName: string; // ผู้จัดการฝ่ายขนส่ง
   notes?: string;
+}
+
+export interface ImportLogEntry {
+  id: string;
+  timestamp: string; // ISO date-time or formatted string
+  systemName?: 'IVMS' | 'FATIGUE' | 'FLEET' | 'SYSTEM' | string;
+  moduleName: string; // e.g. "สถิติ IVMS รายคัน/รายทะเบียน", "เหตุการณ์ดิบ IVMS Alarms", " fleet List"
+  fileName?: string;
+  recordCount: number;
+  addedCount?: number;
+  updatedCount?: number;
+  duplicateCount?: number;
+  importedBy?: string;
+  status: 'SUCCESS' | 'WARNING' | 'FAILED';
+  details?: string;
 }
 
 

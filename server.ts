@@ -2,9 +2,11 @@ import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
+import * as XLSX from "xlsx";
 import dotenv from "dotenv";
 import {
   isExcludedAlarmEvent,
+  isSpeedAlarmEvent,
   getAlarmTypeForEvent,
   normalizeEventName,
   normalizeContractGroup,
@@ -96,28 +98,31 @@ async function startServer() {
 ]
 
 ข้อกำหนดความแม่นยำในการสกัดข้อมูลระบบ FATIGUE:
-0. **Event ID (eventId)**: เลขที่ Event ID / ID เหตุการณ์ / Incident ID (หากมีในไฟล์ ให้สกัดเก็บไว้เพื่อใช้คัดกรองข้อมูลซ้ำ)
-1. **การจัดประเภท alarmType & event ของระบบ FATIGUE**:
+0. **ข้อห้ามสำคัญที่สุด (เอา Speed ออก)**:
+   - ห้ามสกัดหรือนำเข้าเหตุการณ์หรือคอลัมน์เกี่ยวกับความเร็ว (Speeding / ความเร็วเกินกำหนด / Speed km/h / ขับเร็ว / Over Speed / สิบล้อขับเร็ว / กึ่งพ่วงขับเร็ว) เด็ดขาด เนื่องจากความเร็วเป็นข้อมูลของระบบ IVMS ไม่ใช่ระบบ FATIGUE
+1. **Event ID (eventId)**: เลขที่ Event ID / ID เหตุการณ์ / Incident ID (หากมีในไฟล์ ให้สกัดเก็บไว้เพื่อใช้คัดกรองข้อมูลซ้ำ)
+2. **การจัดประเภท alarmType & event ของระบบ FATIGUE อย่างละเอียด**:
    - **Fatigue**:
      * "Fatigue - microsleep" (หลับใน / อาการง่วงนอน / หลับตา)
-     * "Fatigue - drowsiness" (หาวนอน / อาการเหนื่อยล้า)
+     * "Fatigue - drowsiness" (หาวนอน / อาการเหนื่อยล้า / เพลีย)
    - **Attention off road**:
-     * "Attention off road - cell phone use" (ใช้โทรศัพท์ขณะขับขี่)
-     * "Attention off road - distracted driving" (เสียสมาธิ / ไม่มองทาง / สูบบุหรี่ / หันมองข้าง / เหม่อลอย)
-     * "Attention off road - notifiable distracted driving"
-     * "Attention off road - notifiable eye closure"
+     * "Attention off road - cell phone use" (ใช้โทรศัพท์ขณะขับขี่ / คุยโทรศัพท์)
+     * "Attention off road - distracted driving" (เสียสมาธิ / ไม่มองทาง / สูบบุหรี่ / หันมองข้าง / ก้มหน้า / เหม่อลอย / ทานอาหาร)
+     * "Attention off road - notifiable distracted driving" (เสียสมาธิร้ายแรง)
+     * "Attention off road - notifiable eye closure" (หลับตาต่อเนื่อง)
+     * "Attention off road - Other distraction" (สิ่งรบกวนอื่นๆ)
    - **Field of view exception**:
-     * "Field of view exception - camera misaligned" (มุมมองกล้องเบี่ยงเบน)
-     * "Field of view exception - camera out of focus" (กล้องเบลอ / ไม่ชัด)
-     * "Field of view exception - facial features obscured" (กล้องถูกปิดบัง / บดบังใบหน้า)
-     * "Field of view exception - operator out of position" (ตรวจไม่พบ พขร.)
-     * "Field of view exception - sensors covered" (เลนส์กล้องไม่สะอาด / เซ็นเซอร์ถูกปิดบัง)
-     * "Field of view exception - fatigue ไม่พร้อมใช้งาน" (กล้อง/เซ็นเซอร์ขัดข้อง / MDVR ไม่พร้อม)
-2. **ชื่อ-นามสกุล พขร. (driverName)**: คำนำหน้า ชื่อ นามสกุล ครบถ้วน (หากไม่มี ใส่ "-")
-3. **ป้ายทะเบียนรถ (plate)**: ทะเบียนรถ เช่น "นศ.70-4136" (หากไม่มี ใส่ "-")
-4. **กลุ่มสัญญา (contractGroup)**: "COD-CLEAN/FUEL-SOUTH" หรือ "STO/COD-AVIA-SOUTH"
-5. **ปี (year)** & **เดือน (monthNo & month)**: ค.ศ. เช่น 2026 และ 1=JAN..12=DEC
-6. **totalAlarm**: จำนวนครั้ง (ตัวเลข Integer)
+     * "Field of view exception - camera misaligned" (มุมมองกล้องเบี่ยงเบน / กล้องเอียง)
+     * "Field of view exception - camera out of focus" (กล้องเบลอ / ไม่ชัด / หลุดโฟกัส)
+     * "Field of view exception - facial features obscured" (กล้องถูกปิดบัง / บดบังใบหน้า / สวมแว่นดำ)
+     * "Field of view exception - operator out of position" (ตรวจไม่พบ พขร. / ไม่พบคนขับ)
+     * "Field of view exception - sensors covered" (เลนส์กล้องไม่สะอาด / เซ็นเซอร์ถูกปิดบัง / เลนส์สกปรก)
+     * "Field of view exception - fatigue ไม่พร้อมใช้งาน" (กล้อง/เซ็นเซอร์ขัดข้อง / MDVR ไม่พร้อม / DMS ขัดข้อง)
+3. **ชื่อ-นามสกุล พขร. (driverName)**: คำนำหน้า ชื่อ นามสกุล ครบถ้วน (หากไม่มี ใส่ "-")
+4. **ป้ายทะเบียนรถ (plate)**: ทะเบียนรถ เช่น "นศ.70-4136" (หากไม่มี ใส่ "-")
+5. **กลุ่มสัญญา (contractGroup)**: "COD-CLEAN/FUEL-SOUTH" หรือ "STO/COD-AVIA-SOUTH"
+6. **ปี (year)** & **เดือน (monthNo & month)**: ค.ศ. เช่น 2026 และ 1=JAN..12=DEC
+7. **totalAlarm**: จำนวนครั้ง (ตัวเลข Integer)
 
 ตอบกลับเฉพาะ JSON array เท่านั้น ห้ามใส่ข้อความอธิบายใดๆ นอกเหนือจาก JSON array`;
       } else if (systemName === 'FLEET') {
@@ -200,22 +205,69 @@ async function startServer() {
 ตอบกลับเฉพาะ JSON array เท่านั้น ห้ามใส่ข้อความอธิบายใดๆ นอกเหนือจาก JSON array`;
       }
 
+      // Prepare contents for Gemini AI based on file type
+      let parts: any[] = [];
+      const ext = (fileName || '').split('.').pop()?.toLowerCase();
+      const isExcel = ext === 'xlsx' || ext === 'xls' || effectiveMime.includes('spreadsheet') || effectiveMime.includes('excel');
+      const isTextCsv = ext === 'csv' || ext === 'txt' || ext === 'tsv' || ext === 'json' || ext === 'log' || effectiveMime.includes('csv') || effectiveMime.includes('text');
+
+      if (isExcel) {
+        try {
+          const buffer = Buffer.from(cleanBase64, 'base64');
+          const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true, raw: false });
+          let combinedText = '';
+          workbook.SheetNames.forEach((sheetName) => {
+            const sheet = workbook.Sheets[sheetName];
+            if (sheet) {
+              const csv = XLSX.utils.sheet_to_csv(sheet);
+              if (csv && csv.trim()) {
+                combinedText += `\n=== SHEET: ${sheetName} ===\n${csv}\n`;
+              }
+            }
+          });
+
+          if (combinedText.trim()) {
+            parts = [
+              { text: `นี่คือข้อมูลทั้งหมดในตารางของไฟล์ Excel (${fileName || 'document'}):\n\n${combinedText}` },
+              { text: prompt },
+            ];
+          } else {
+            throw new Error('ไม่พบข้อมูลในไฟล์ Excel');
+          }
+        } catch (excelErr) {
+          console.warn('Excel to text conversion notice:', excelErr);
+          // Fallback if XLSX fails: send as plain text
+          const rawText = Buffer.from(cleanBase64, 'base64').toString('utf-8');
+          parts = [
+            { text: `เนื้อหาไฟล์ (${fileName || 'document'}):\n\n${rawText}` },
+            { text: prompt },
+          ];
+        }
+      } else if (isTextCsv) {
+        const rawText = Buffer.from(cleanBase64, 'base64').toString('utf-8');
+        parts = [
+          { text: `เนื้อหาข้อความในไฟล์ (${fileName || 'document'}):\n\n${rawText}` },
+          { text: prompt },
+        ];
+      } else {
+        // PDF and Image files natively supported by Gemini inlineData
+        parts = [
+          {
+            inlineData: {
+              mimeType: effectiveMime.startsWith('image/') || effectiveMime === 'application/pdf' ? effectiveMime : 'application/pdf',
+              data: cleanBase64,
+            },
+          },
+          { text: prompt },
+        ];
+      }
+
       const response = await ai.models.generateContent({
         model: "gemini-3.6-flash",
         contents: [
           {
             role: "user",
-            parts: [
-              {
-                inlineData: {
-                  mimeType: effectiveMime,
-                  data: cleanBase64,
-                },
-              },
-              {
-                text: prompt,
-              },
-            ],
+            parts,
           },
         ],
         config: {
@@ -296,7 +348,11 @@ async function startServer() {
 
       const parsedRecords = Array.isArray(rawRecords)
         ? rawRecords
-            .filter((r: any) => !isExcludedAlarmEvent(r.event))
+            .filter((r: any) => {
+              if (isExcludedAlarmEvent(r.event, systemName)) return false;
+              if (systemName === 'FATIGUE' && isSpeedAlarmEvent(r.event)) return false;
+              return true;
+            })
             .map((r: any) => {
               const driverName = normalizeDriverName(r.driverName, r.title, r.firstName, r.lastName);
               const plate = normalizeVehiclePlate(r.plate || r.vehiclePlate);
@@ -305,12 +361,14 @@ async function startServer() {
                 `${plate} ${driverName} ${r.sheetName || ''}`
               );
               const event = normalizeEventName(r.event);
-              const alarmType = getAlarmTypeForEvent(event);
-              const mInfo = normalizeMonthNameAndNo(r.monthNo || r.month);
-              const year = normalizeYearValue(r.year);
+              const alarmType = getAlarmTypeForEvent(event, systemName);
+              const mInfo = normalizeMonthNameAndNo(r.monthNo || r.month || r.eventDate || r.date || fileName);
+              const year = normalizeYearValue(r.year || r.eventDate || r.date || fileName);
               const totalAlarm = Number(r.totalAlarm || r.count || 1);
 
               return {
+                eventId: r.eventId || undefined,
+                eventDate: r.eventDate || r.date || undefined,
                 plate,
                 driverName,
                 contractGroup: group,
@@ -324,6 +382,10 @@ async function startServer() {
                 lng: r.lng ? Number(r.lng) : undefined,
                 locationName: r.locationName || undefined,
               };
+            })
+            .filter((r: any) => {
+              if (systemName === 'FATIGUE' && isSpeedAlarmEvent(r.event)) return false;
+              return true;
             })
         : [];
       return res.json({ success: true, records: parsedRecords });

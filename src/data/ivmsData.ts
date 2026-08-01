@@ -514,22 +514,22 @@ export const INITIAL_TRUCK_ALARM_RECORDS: TruckAlarmRecord[] = [
   { id: 'TAR-2026-107', monthNo: 6, month: 'JUN', year: 2026, contractGroup: 'STO/COD-AVIA-SOUTH', plate: 'นศ.70-5842', driverName: 'นายธัญทัต กาญจนานุรักษ์', alarmType: 'Abnormal alarm', event: 'จอดนอกจุดที่กำหนด', totalAlarm: 4, importedAt: '26 กรกฎาคม 2026 เวลา 21:00 น.' },
   { id: 'TAR-2026-108', monthNo: 6, month: 'JUN', year: 2026, contractGroup: 'STO/COD-AVIA-SOUTH', plate: 'นศ.70-5841', driverName: 'นายนพรัตน์ วันเครือ', alarmType: 'Abnormal alarm', event: 'จอดนอกจุดที่กำหนด', totalAlarm: 3, importedAt: '26 กรกฎาคม 2026 เวลา 21:00 น.' },
 
-  // --- JUL 2026 (Imported July 27-28, 2026) ---
+  // --- JUL 2026 (Imported July 15, 2026) ---
   // Checking Alarms
-  { id: 'TAR-2026-109', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4136', driverName: 'นายสุรเดช สุขสวัสดิ์', alarmType: 'Checking alarm', event: 'ไม่ได้รูดบัตร', totalAlarm: 3, importedAt: '27 กรกฎาคม 2569 เวลา 14:30 น.' },
-  { id: 'TAR-2026-110', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4329', driverName: 'นายพิชัย รักดี', alarmType: 'Checking alarm', event: 'MDVR ไม่พร้อมใช้งาน', totalAlarm: 2, importedAt: '27 กรกฎาคม 2569 เวลา 14:30 น.' },
-  { id: 'TAR-2026-111', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4420', driverName: 'นายอนุชา ศรีทอง', alarmType: 'Checking alarm', event: 'สัญญาณ GPS ขาดหายต่อเนื่อง', totalAlarm: 4, importedAt: '28 กรกฎาคม 2569 เวลา 09:15 น.' },
-  { id: 'TAR-2026-112', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'STO/COD-AVIA-SOUTH', plate: 'นศ.70-4331', driverName: 'นายสมชาย วงศ์สวัสดิ์', alarmType: 'Checking alarm', event: 'กล้องไม่พร้อมใช้งาน', totalAlarm: 2, importedAt: '28 กรกฎาคม 2569 เวลา 09:15 น.' },
-  { id: 'TAR-2026-113', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'STO/COD-AVIA-SOUTH', plate: 'นศ.70-4350', driverName: 'นายวิชาญ ใจตรง', alarmType: 'Checking alarm', event: 'สวิตซ์ปิดกล้อง', totalAlarm: 1, importedAt: '28 กรกฎาคม 2569 เวลา 09:15 น.' },
+  { id: 'TAR-2026-109', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4136', driverName: 'นายสุรเดช สุขสวัสดิ์', alarmType: 'Checking alarm', event: 'ไม่ได้รูดบัตร', totalAlarm: 3, importedAt: '15 กรกฎาคม 2569 เวลา 16:24 น.' },
+  { id: 'TAR-2026-110', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4329', driverName: 'นายพิชัย รักดี', alarmType: 'Checking alarm', event: 'MDVR ไม่พร้อมใช้งาน', totalAlarm: 2, importedAt: '15 กรกฎาคม 2569 เวลา 16:24 น.' },
+  { id: 'TAR-2026-111', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4420', driverName: 'นายอนุชา ศรีทอง', alarmType: 'Checking alarm', event: 'สัญญาณ GPS ขาดหายต่อเนื่อง', totalAlarm: 4, importedAt: '15 กรกฎาคม 2569 เวลา 16:24 น.' },
+  { id: 'TAR-2026-112', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'STO/COD-AVIA-SOUTH', plate: 'นศ.70-4331', driverName: 'นายสมชาย วงศ์สวัสดิ์', alarmType: 'Checking alarm', event: 'กล้องไม่พร้อมใช้งาน', totalAlarm: 2, importedAt: '15 กรกฎาคม 2569 เวลา 16:24 น.' },
+  { id: 'TAR-2026-113', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'STO/COD-AVIA-SOUTH', plate: 'นศ.70-4350', driverName: 'นายวิชาญ ใจตรง', alarmType: 'Checking alarm', event: 'สวิตซ์ปิดกล้อง', totalAlarm: 1, importedAt: '15 กรกฎาคม 2569 เวลา 16:24 น.' },
 
   // Abnormal Alarms
-  { id: 'TAR-2026-114', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4136', driverName: 'นายสุรเดช สุขสวัสดิ์', alarmType: 'Abnormal alarm', event: 'จอดนอกจุดที่กำหนด', totalAlarm: 8, importedAt: '27 กรกฎาคม 2569 เวลา 14:30 น.' },
-  { id: 'TAR-2026-115', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4329', driverName: 'นายพิชัย รักดี', alarmType: 'Abnormal alarm', event: 'จอดรถติดเครื่องนานกว่าที่กำหนด', totalAlarm: 6, importedAt: '27 กรกฎาคม 2569 เวลา 14:30 น.' },
-  { id: 'TAR-2026-116', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4503', driverName: 'นายณัฐวุฒิ แจ่มใส', alarmType: 'Abnormal alarm', event: 'รถออกนอกเส้นทางที่กำหนด', totalAlarm: 3, importedAt: '28 กรกฎาคม 2569 เวลา 09:15 น.' },
+  { id: 'TAR-2026-114', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4136', driverName: 'นายสุรเดช สุขสวัสดิ์', alarmType: 'Abnormal alarm', event: 'จอดนอกจุดที่กำหนด', totalAlarm: 8, importedAt: '15 กรกฎาคม 2569 เวลา 16:24 น.' },
+  { id: 'TAR-2026-115', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4329', driverName: 'นายพิชัย รักดี', alarmType: 'Abnormal alarm', event: 'จอดรถติดเครื่องนานกว่าที่กำหนด', totalAlarm: 6, importedAt: '15 กรกฎาคม 2569 เวลา 16:24 น.' },
+  { id: 'TAR-2026-116', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4503', driverName: 'นายณัฐวุฒิ แจ่มใส', alarmType: 'Abnormal alarm', event: 'รถออกนอกเส้นทางที่กำหนด', totalAlarm: 3, importedAt: '15 กรกฎาคม 2569 เวลา 16:24 น.' },
 
   // Safety Alarms
-  { id: 'TAR-2026-117', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4136', driverName: 'นายสุรเดช สุขสวัสดิ์', alarmType: 'Safety alarm', event: 'ความเร็วเกินกำหนดกึ่งพ่วง', totalAlarm: 4, importedAt: '27 กรกฎาคม 2569 เวลา 14:30 น.' },
-  { id: 'TAR-2026-118', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4420', driverName: 'นายอนุชา ศรีทอง', alarmType: 'Safety alarm', event: 'ขับรถต่อเนื่องเกิน 4 ชั่วโมง', totalAlarm: 2, importedAt: '28 กรกฎาคม 2569 เวลา 09:15 น.' },
-  { id: 'TAR-2026-119', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'STO/COD-AVIA-SOUTH', plate: 'นศ.70-4331', driverName: 'นายสมชาย วงศ์สวัสดิ์', alarmType: 'Safety alarm', event: 'ความเร็วเกินกำหนดสิบล้อ', totalAlarm: 2, importedAt: '28 กรกฎาคม 2569 เวลา 09:15 น.' },
+  { id: 'TAR-2026-117', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4136', driverName: 'นายสุรเดช สุขสวัสดิ์', alarmType: 'Safety alarm', event: 'ความเร็วเกินกำหนดกึ่งพ่วง', totalAlarm: 4, importedAt: '15 กรกฎาคม 2569 เวลา 16:24 น.' },
+  { id: 'TAR-2026-118', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'COD-CLEAN/FUEL-SOUTH', plate: 'นศ.70-4420', driverName: 'นายอนุชา ศรีทอง', alarmType: 'Safety alarm', event: 'ขับรถต่อเนื่องเกิน 4 ชั่วโมง', totalAlarm: 2, importedAt: '15 กรกฎาคม 2569 เวลา 16:24 น.' },
+  { id: 'TAR-2026-119', monthNo: 7, month: 'JUL', year: 2026, contractGroup: 'STO/COD-AVIA-SOUTH', plate: 'นศ.70-4331', driverName: 'นายสมชาย วงศ์สวัสดิ์', alarmType: 'Safety alarm', event: 'ความเร็วเกินกำหนดสิบล้อ', totalAlarm: 2, importedAt: '15 กรกฎาคม 2569 เวลา 16:24 น.' },
 ];
 

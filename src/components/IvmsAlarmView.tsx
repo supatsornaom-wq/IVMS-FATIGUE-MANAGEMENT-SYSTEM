@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   isExcludedAlarmEvent,
+  isSpeedAlarmEvent,
   getAlarmTypeForEvent,
   normalizeEventName as normalizeEventNameUtil,
   normalizeContractGroup as normalizeContractGroupUtil,
@@ -87,7 +88,7 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
   const [selectedAlarmType, setSelectedAlarmType] = useState<string>('ALL');
 
   // Last Updated Timestamp State
-  const [lastUpdatedTime, setLastUpdatedTime] = useState<string>('24 กรกฎาคม 2026 เวลา 10:00 น.');
+  const [lastUpdatedTime, setLastUpdatedTime] = useState<string>('15 กรกฎาคม 2569 เวลา 16:24 น.');
   const [isEditingLastUpdated, setIsEditingLastUpdated] = useState<boolean>(false);
   const [tempLastUpdatedInput, setTempLastUpdatedInput] = useState<string>('');
 
@@ -172,7 +173,7 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
   // Load saved data from storage
   useEffect(() => {
     const saved = systemName === 'FATIGUE' ? SHEStorage.getFatigueAlarms() : SHEStorage.getIvmsAlarms();
-    if (saved && saved.length > 0) {
+    if (saved !== null && saved !== undefined) {
       const sanitized = saved
         .filter((item) => !isExcludedAlarmEvent(item.event))
         .map((item) => {
@@ -185,7 +186,7 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
           };
         });
       setDataList(sanitized);
-    } else if (ivmsData && ivmsData.length > 0) {
+    } else if (ivmsData) {
       setDataList(ivmsData);
     } else {
       setDataList([]);
@@ -206,7 +207,7 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
           ...item,
           contractGroup: normalizeContractGroup(item.contractGroup),
           event: normEvent,
-          alarmType: getAlarmTypeForEvent(normEvent),
+          alarmType: getAlarmTypeForEvent(normEvent, systemName),
         };
       });
     setDataList(sanitized);
@@ -237,7 +238,14 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
     ? ['ALL', 'Fatigue', 'Attention off road', 'Field of view exception']
     : ['ALL', 'Abnormal alarm', 'Checking alarm', 'Safety alarm'];
   const months = ['ALL', 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-  const years = ['ALL', '2025', '2026'];
+  const availableYears = useMemo(() => {
+    const set = new Set<string>(['2025', '2026']);
+    dataList.forEach((item) => {
+      if (item.year) set.add(String(item.year));
+    });
+    return Array.from(set).sort();
+  }, [dataList]);
+  const years = ['ALL', ...availableYears];
 
   // File Upload Parser Function (Supports ALL file extensions: XLSX, XLS, CSV, TSV, PDF, DOC, DOCX, TXT, JSON, PNG, JPG, WEBP, etc.)
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -249,28 +257,34 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
     setParseError(null);
 
     try {
-      const rawRecords = await parseDocumentUnified(file, systemName);
+      const sysType = (systemName as 'IVMS' | 'FATIGUE' | 'FLEET') || 'IVMS';
+      const rawRecords = await parseDocumentUnified(file, sysType);
 
       if (!rawRecords || rawRecords.length === 0) {
         throw new Error('ไม่พบรายการข้อมูลสถิติ Alarm ในไฟล์ที่แนบ');
       }
 
       const formatted: IvmsAlarmRecord[] = rawRecords
-        .filter((r: any) => !isExcludedAlarmEvent(r.event))
+        .filter((r: any) => {
+          if (isExcludedAlarmEvent(r.event, sysType)) return false;
+          if (sysType === 'FATIGUE' && isSpeedAlarmEvent(r.event)) return false;
+          return true;
+        })
         .map((r: any, idx: number) => {
           const rawEvId = r.eventId || r.event_id || r['Event ID'] || r['EventID'] || r['ID'] || r['ID เหตุการณ์'] || r['เลขที่ Event ID'];
-          const cleanEventId = rawEvId !== undefined && rawEvId !== null && String(rawEvId).trim() !== '' && !String(rawEvId).startsWith('IVMS-') && String(rawEvId).trim() !== '-' ? String(rawEvId).trim() : undefined;
+          const cleanEventId = rawEvId !== undefined && rawEvId !== null && String(rawEvId).trim() !== '' && !String(rawEvId).startsWith('IVMS-') && !String(rawEvId).startsWith('IMP-') && String(rawEvId).trim() !== '-' ? String(rawEvId).trim() : undefined;
 
           const event = normalizeEventNameUtil(r.event || 'รายการจากการสแกนเอกสาร');
-          const alarmType = r.alarmType || getAlarmTypeForEvent(event, systemName);
+          const alarmType = getAlarmTypeForEvent(event, sysType);
           const driverName = normalizeDriverName(r.driverName, r.title, r.firstName, r.lastName);
           const plate = normalizeVehiclePlate(r.plate || r.vehiclePlate);
-          const mInfo = normalizeMonthNameAndNo(r.monthNo || r.month);
-          const year = normalizeYearValue(r.year);
+          const mInfo = normalizeMonthNameAndNo(r.monthNo || r.month || r.eventDate || r.date || file.name);
+          const year = normalizeYearValue(r.year || r.eventDate || r.date || file.name);
 
           return {
             id: `IVMS-AI-${Date.now()}-${idx}`,
             eventId: cleanEventId,
+            eventDate: r.eventDate || r.date || undefined,
             no: idx + 1,
             monthNo: mInfo.monthNo,
             month: mInfo.month,
@@ -282,6 +296,10 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
             plate: plate !== '-' ? plate : undefined,
             driverName: driverName !== '-' ? driverName : undefined,
           };
+        })
+        .filter((r: IvmsAlarmRecord) => {
+          if (sysType === 'FATIGUE' && isSpeedAlarmEvent(r.event)) return false;
+          return true;
         });
 
       if (formatted.length === 0) {
@@ -320,6 +338,17 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
     } else {
       SHEStorage.setIvmsLastUpdated(newTimestamp);
     }
+
+    // Record Import Log for Audit Trail
+    SHEStorage.addImportLog({
+      systemName: systemName as any,
+      moduleName: systemName === 'FATIGUE' ? 'บันทึกสถิติ Alarm FATIGUE (เหตุการณ์ดิบ)' : 'บันทึกสถิติ Alarm IVMS (เหตุการณ์ดิบ)',
+      fileName: uploadedFileName || 'ไฟล์รายงานสถิติ',
+      recordCount: finalImportedRecords.length,
+      addedCount: finalImportedRecords.length,
+      status: 'SUCCESS',
+      details: `โหมดนำเข้า: ${importMode === 'replace' ? 'แทนที่ข้อมูลทั้งหมด' : 'ต่อท้ายข้อมูล'}, ข้อมูลสะสมรวม: ${finalRecords.length} รายการ`,
+    });
 
     setIsImportModalOpen(false);
     setRawImportedRecords([]);
@@ -417,19 +446,28 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
 
   const abnormalCount = useMemo(() => {
     return filteredData
-      .filter((item) => item.alarmType === type1 || (systemName === 'FATIGUE' && item.alarmType === 'Abnormal alarm'))
+      .filter((item) => {
+        const t = item.alarmType || getAlarmTypeForEvent(item.event, systemName);
+        return t === type1 || (systemName === 'FATIGUE' && (t === 'Fatigue' || t === 'Abnormal alarm'));
+      })
       .reduce((sum, item) => sum + (item.totalAlarm || 0), 0);
   }, [filteredData, type1, systemName]);
 
   const checkingCount = useMemo(() => {
     return filteredData
-      .filter((item) => item.alarmType === type2 || (systemName === 'FATIGUE' && item.alarmType === 'Checking alarm'))
+      .filter((item) => {
+        const t = item.alarmType || getAlarmTypeForEvent(item.event, systemName);
+        return t === type2 || (systemName === 'FATIGUE' && (t === 'Attention off road' || t === 'Checking alarm'));
+      })
       .reduce((sum, item) => sum + (item.totalAlarm || 0), 0);
   }, [filteredData, type2, systemName]);
 
   const safetyCount = useMemo(() => {
     return filteredData
-      .filter((item) => item.alarmType === type3 || (systemName === 'FATIGUE' && item.alarmType === 'Safety alarm'))
+      .filter((item) => {
+        const t = item.alarmType || getAlarmTypeForEvent(item.event, systemName);
+        return t === type3 || (systemName === 'FATIGUE' && (t === 'Field of view exception' || t === 'Safety alarm'));
+      })
       .reduce((sum, item) => sum + (item.totalAlarm || 0), 0);
   }, [filteredData, type3, systemName]);
 
@@ -546,7 +584,7 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
             บันทึกสถิติการเกิด Alarm ระบบ {systemName} ({systemName} Alarm Raw Data & Logs)
           </h1>
           <p className="text-xs text-slate-300 font-medium mt-1.5">
-            ข้อมูลจากระบบติดตามพฤติกรรมการขับขี่ {systemName} (COD-CLEAN/FUEL-SOUTH + STO-COD/AVIA-SOUTH) ประจำปี 2025 - 2026
+            ข้อมูลจากระบบติดตามพฤติกรรมการขับขี่ {systemName} (COD-CLEAN/FUEL-SOUTH + STO-COD/AVIA-SOUTH) ประจำปี 2569 (ข้อมูลสะสม 1 มกราคม 2569 - 15 กรกฎาคม 2569)
           </p>
         </div>
 
@@ -1647,9 +1685,9 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
                         <td className="py-1.5 px-3">
                           <span
                             className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
-                              rec.alarmType === 'Abnormal alarm'
+                              rec.alarmType === 'Abnormal alarm' || rec.alarmType === 'Fatigue'
                                 ? 'bg-rose-100 text-rose-800 border-rose-300'
-                                : rec.alarmType === 'Checking alarm'
+                                : rec.alarmType === 'Checking alarm' || rec.alarmType === 'Attention off road'
                                 ? 'bg-amber-100 text-amber-800 border-amber-300'
                                 : 'bg-emerald-100 text-emerald-800 border-emerald-300'
                             }`}
@@ -1681,7 +1719,7 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
                     ))}
                     {finalImportedRecords.length === 0 && (
                       <tr>
-                        <td colSpan={8} className="py-8 text-center text-slate-500 font-sans font-medium">
+                        <td colSpan={9} className="py-8 text-center text-slate-500 font-sans font-medium">
                           ไม่พบรายการข้อมูลใหม่ที่สามารถนำเข้าได้ (ข้อมูลซ้ำทั้งหมด)
                         </td>
                       </tr>

@@ -93,21 +93,15 @@ export const Navigation: React.FC<NavigationProps> = ({
       icon: Layers,
     },
     {
-      id: 'fatigue_vehicle_fleet' as TabType,
-      label: '2. ข้อมูลยานพาหนะ & ไมล์สะสม',
-      shortLabel: '2. ข้อมูลยานพาหนะ',
-      icon: Truck,
-    },
-    {
       id: 'fatigue_truck_stats' as TabType,
-      label: '3. สถิติรายทะเบียน (FATIGUE)',
-      shortLabel: '3. สถิติรายทะเบียน',
+      label: '2. สถิติรายทะเบียน (FATIGUE)',
+      shortLabel: '2. สถิติรายทะเบียน',
       icon: FileCheck2,
     },
     {
       id: 'fatigue_investigation_report' as TabType,
-      label: '4. รายงานผลการสอบสวน',
-      shortLabel: '4. รายงานการสอบสวน',
+      label: '3. รายงานผลการสอบสวน',
+      shortLabel: '3. รายงานการสอบสวน',
       icon: ClipboardCheck,
     },
   ];

@@ -58,6 +58,7 @@ import {
   ATTENTION_OFF_ROAD_EVENTS,
   FIELD_OF_VIEW_EXCEPTION_EVENTS,
 } from '../utils/alarmUtils';
+import { parseDocumentUnified } from '../utils/documentParser';
 import { SHEStorage } from '../utils/storage';
 
 interface TruckAlarmStatsViewProps {
@@ -130,6 +131,8 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
   const [locationRiskFilter, setLocationRiskFilter] = useState<string>('ALL');
   const [locationYearFilter, setLocationYearFilter] = useState<string>('ALL');
   const [locationMonthFilter, setLocationMonthFilter] = useState<string>('ALL');
+  const [locationCurrentPage, setLocationCurrentPage] = useState<number>(1);
+  const [locationItemsPerPage, setLocationItemsPerPage] = useState<number>(10);
   const [copiedCoords, setCopiedCoords] = useState<boolean>(false);
 
   // Enhanced Import modal form states
@@ -319,106 +322,27 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
     setIsParsingFile(true);
     setImportResultMsg(null);
 
-    const ext = file.name.split('.').pop()?.toLowerCase();
-
     try {
-      if (ext === 'xlsx' || ext === 'xls' || ext === 'csv' || ext === 'tsv') {
-        const reader = new FileReader();
-        reader.onload = async (evt) => {
-          try {
-            const bstr = evt.target?.result;
-            const workbook = XLSX.read(bstr, { type: 'binary' });
-            const allRows: any[] = [];
-            for (const sName of workbook.SheetNames) {
-              const worksheet = workbook.Sheets[sName];
-              const jsonRows: any[] = XLSX.utils.sheet_to_json(worksheet);
-              if (jsonRows && jsonRows.length > 0) {
-                jsonRows.forEach((row) => {
-                  allRows.push({ ...row, sheetName: sName });
-                });
-              }
-            }
+      const sysType = (systemName as 'IVMS' | 'FATIGUE' | 'FLEET') || 'IVMS';
+      const rawRecords = await parseDocumentUnified(file, sysType);
 
-            if (allRows.length === 0) {
-              console.warn('XLSX direct parse 0 rows, fallback to Gemini AI parser...');
-              await parseTruckDocumentWithGemini(file);
-              return;
-            }
-
-            const formatted = processParsedRows(allRows);
-            setPreviewRecords(formatted);
-            setImportResultMsg({
-              type: 'success',
-              text: `อ่านไฟล์สำเร็จ! พบข้อมูล ${formatted.length} รายการ (พร้อมตรวจสอบความถูกต้อง)`,
-            });
-          } catch (err: any) {
-            console.warn('Direct XLSX parse failed, fallback to Gemini AI parser...', err);
-            await parseTruckDocumentWithGemini(file);
-          } finally {
-            setIsParsingFile(false);
-          }
-        };
-        reader.readAsBinaryString(file);
-      } else {
-        // Parse ALL other formats (.pdf, .docx, .doc, .txt, .json, .png, .jpg, .jpeg, .webp, etc.) via Gemini AI
-        await parseTruckDocumentWithGemini(file);
-        setIsParsingFile(false);
+      if (!rawRecords || rawRecords.length === 0) {
+        throw new Error('ไม่พบรายการข้อมูลสถิติ Alarm ในไฟล์ที่แนบ');
       }
+
+      const formatted = processParsedRows(rawRecords);
+      setPreviewRecords(formatted);
+      setImportResultMsg({
+        type: 'success',
+        text: `อ่านและวิเคราะห์ไฟล์สำเร็จ! พบข้อมูล ${formatted.length} รายการ (พร้อมตรวจสอบความถูกต้อง)`,
+      });
     } catch (err: any) {
+      console.error('File Upload Error:', err);
       setImportResultMsg({ type: 'error', text: err.message || 'เกิดข้อผิดพลาดในการอ่านไฟล์' });
-      setIsParsingFile(false);
     } finally {
+      setIsParsingFile(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
-  };
-
-  const parseTruckDocumentWithGemini = async (file: File) => {
-    return new Promise<void>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        try {
-          const base64Data = reader.result as string;
-          const res = await fetch('/api/parse-document', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              fileData: base64Data,
-              fileName: file.name,
-              mimeType: file.type || 'application/octet-stream',
-              systemName,
-            }),
-          });
-
-          const responseText = await res.text();
-          let data: any = {};
-          try {
-            data = JSON.parse(responseText);
-          } catch (e) {
-            if (!res.ok) {
-              throw new Error(`ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์อ่านไฟล์ได้ (${res.status}): โปรดตรวจสอบว่าได้ตั้งค่า GEMINI_API_KEY ใน Vercel แล้ว`);
-            }
-            throw new Error('ตอบกลับจากเซิร์ฟเวอร์อยู่ในรูปแบบที่ไม่ถูกต้อง');
-          }
-
-          if (!res.ok || !data.success) {
-            throw new Error(data.error || 'ไม่สามารถวิเคราะห์ไฟล์ด้วย Gemini AI ได้');
-          }
-
-          const formatted = processParsedRows(data.records || []);
-          setPreviewRecords(formatted);
-          setImportResultMsg({
-            type: 'success',
-            text: `สแกนไฟล์เอกสารสำเร็จ! อ่านพบข้อมูล ${formatted.length} รายการ`,
-          });
-          resolve();
-        } catch (pdfErr: any) {
-          setImportResultMsg({ type: 'error', text: pdfErr.message || 'เกิดข้อผิดพลาดในการสแกนไฟล์เอกสาร' });
-          reject(pdfErr);
-        }
-      };
-      reader.onerror = (e) => reject(e);
-      reader.readAsDataURL(file);
-    });
   };
 
   // Parse Text Input
@@ -529,6 +453,18 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
     setFilterAlarmType('ALL');
     setSearchQuery('');
 
+    // Record Import Log for Audit Trail
+    SHEStorage.addImportLog({
+      systemName: systemName as any,
+      moduleName: systemName === 'FATIGUE' ? 'สถิติรายทะเบียน (FATIGUE)' : 'สถิติรายทะเบียน (IVMS)',
+      fileName: fileName || 'ไฟล์ข้อมูลสถิติรายทะเบียน',
+      recordCount: previewRecords.length,
+      addedCount,
+      duplicateCount,
+      status: 'SUCCESS',
+      details: `เพิ่มข้อมูลใหม่ ${addedCount} รายการ, ตัดข้อมูลซ้ำ ${duplicateCount} รายการ, ข้อมูลสะสมรวม ${updatedList.length} รายการ`,
+    });
+
     setImportResultMsg({
       type: 'success',
       text: `นำเข้าข้อมูลสำเร็จ! เพิ่มข้อมูลใหม่ ${addedCount} รายการ ${
@@ -596,8 +532,18 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
         matchMonth = r.month === filterMonth || (targetMonthNo !== undefined && r.monthNo === targetMonthNo);
       }
 
+      const effectiveType = r.alarmType || getAlarmTypeForEvent(r.event, systemName);
       const matchPlate = filterPlate === 'ALL' || r.plate === filterPlate;
-      const matchType = filterAlarmType === 'ALL' || r.alarmType === filterAlarmType;
+      const matchType =
+        filterAlarmType === 'ALL' ||
+        r.alarmType === filterAlarmType ||
+        effectiveType === filterAlarmType ||
+        (filterAlarmType === 'Fatigue' && (r.alarmType === 'Safety alarm' || effectiveType === 'Safety alarm')) ||
+        (filterAlarmType === 'Attention off road' && (r.alarmType === 'Checking alarm' || effectiveType === 'Checking alarm')) ||
+        (filterAlarmType === 'Field of view exception' && (r.alarmType === 'Abnormal alarm' || effectiveType === 'Abnormal alarm')) ||
+        (filterAlarmType === 'Safety alarm' && (r.alarmType === 'Fatigue' || effectiveType === 'Fatigue')) ||
+        (filterAlarmType === 'Checking alarm' && (r.alarmType === 'Attention off road' || effectiveType === 'Attention off road')) ||
+        (filterAlarmType === 'Abnormal alarm' && (r.alarmType === 'Field of view exception' || effectiveType === 'Field of view exception'));
       const matchSearch =
         !searchQuery ||
         r.plate.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -610,7 +556,7 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
 
   // Pagination & Sorting State
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const [itemsPerPage, setItemsPerPage] = useState<number>(15);
+  const [itemsPerPage, setItemsPerPage] = useState<number>(10);
 
   // Sorted records: Latest Year -> Latest Month -> Total Alarm DESC
   const sortedRecords = useMemo(() => {
@@ -684,6 +630,29 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
     });
   }, [locationHotspots, locationEventFilter, locationRiskFilter, locationSearchQuery]);
 
+  // Reset location pagination to page 1 on filter changes
+  React.useEffect(() => {
+    setLocationCurrentPage(1);
+  }, [
+    locationEventFilter,
+    locationRiskFilter,
+    locationSearchQuery,
+    locationYearFilter,
+    locationMonthFilter,
+    filterFleet,
+    filterPlate,
+  ]);
+
+  const locationTotalPages = useMemo(
+    () => Math.ceil(filteredHotspots.length / locationItemsPerPage) || 1,
+    [filteredHotspots.length, locationItemsPerPage]
+  );
+
+  const paginatedHotspots = useMemo(() => {
+    const startIdx = (locationCurrentPage - 1) * locationItemsPerPage;
+    return filteredHotspots.slice(startIdx, startIdx + locationItemsPerPage);
+  }, [filteredHotspots, locationCurrentPage, locationItemsPerPage]);
+
   const getPageNumbers = (current: number, total: number) => {
     const pages: (number | string)[] = [];
     if (total <= 7) {
@@ -708,19 +677,32 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
   // Summary statistics
   const summaryStats = useMemo(() => {
     const totalAlarms = filteredRecords.reduce((sum, r) => sum + (r.totalAlarm || 0), 0);
+
     const safetyAlarms = filteredRecords
-      .filter((r) => r.alarmType === 'Safety alarm')
+      .filter((r) => {
+        const type = r.alarmType || getAlarmTypeForEvent(r.event, systemName);
+        return type === 'Safety alarm' || type === 'Fatigue';
+      })
       .reduce((sum, r) => sum + (r.totalAlarm || 0), 0);
+
     const checkingAlarms = filteredRecords
-      .filter((r) => r.alarmType === 'Checking alarm')
+      .filter((r) => {
+        const type = r.alarmType || getAlarmTypeForEvent(r.event, systemName);
+        return type === 'Checking alarm' || type === 'Attention off road';
+      })
       .reduce((sum, r) => sum + (r.totalAlarm || 0), 0);
+
     const abnormalAlarms = filteredRecords
-      .filter((r) => r.alarmType === 'Abnormal alarm')
+      .filter((r) => {
+        const type = r.alarmType || getAlarmTypeForEvent(r.event, systemName);
+        return type === 'Abnormal alarm' || type === 'Field of view exception';
+      })
       .reduce((sum, r) => sum + (r.totalAlarm || 0), 0);
+
     const uniqueTrucks = new Set(filteredRecords.map((r) => r.plate)).size;
 
     return { totalAlarms, safetyAlarms, checkingAlarms, abnormalAlarms, uniqueTrucks };
-  }, [filteredRecords]);
+  }, [filteredRecords, systemName]);
 
   // Delete record
   const handleDeleteRecord = (id: string) => {
@@ -1329,8 +1311,9 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
                 </tr>
               ) : (
                 paginatedRecords.map((item) => {
-                  const isSafety = item.alarmType === 'Safety alarm';
-                  const isAbnormal = item.alarmType === 'Abnormal alarm';
+                  const effectiveType = item.alarmType || getAlarmTypeForEvent(item.event, systemName);
+                  const isSafetyOrFatigue = effectiveType === 'Safety alarm' || effectiveType === 'Fatigue';
+                  const isAttentionOrChecking = effectiveType === 'Checking alarm' || effectiveType === 'Attention off road';
                   const isSelected = selectedIds.includes(item.id);
 
                   return (
@@ -1375,14 +1358,14 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
                       <td className="py-3 px-4">
                         <span
                           className={`inline-flex items-center space-x-1 text-[10px] font-bold px-2.5 py-0.5 rounded-md border ${
-                            isSafety
-                              ? 'bg-rose-50 text-rose-800 border-rose-300'
-                              : isAbnormal
+                            isSafetyOrFatigue
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                              : isAttentionOrChecking
                               ? 'bg-amber-50 text-amber-800 border-amber-300'
-                              : 'bg-sky-50 text-sky-800 border-sky-300'
+                              : 'bg-rose-50 text-rose-800 border-rose-300'
                           }`}
                         >
-                          {item.alarmType}
+                          {effectiveType}
                         </span>
                       </td>
                       <td className="py-3 px-4 text-slate-900 font-bold">{item.event}</td>
@@ -1771,12 +1754,13 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium">
-                {filteredHotspots.slice(0, 20).map((spot, index) => {
+                {paginatedHotspots.map((spot, index) => {
+                  const globalIndex = (locationCurrentPage - 1) * locationItemsPerPage + index + 1;
                   const googleMapsUrl = `https://www.google.com/maps?q=${spot.lat},${spot.lng}`;
 
                   return (
                     <tr key={spot.id || index} className="hover:bg-slate-50 transition-colors">
-                      <td className="py-3 px-3.5 text-center font-mono text-slate-400">{index + 1}</td>
+                      <td className="py-3 px-3.5 text-center font-mono text-slate-400">{globalIndex}</td>
                       <td className="py-3 px-3.5">
                         <div className="font-bold text-amber-900 font-mono text-xs">{spot.plate}</div>
                         <div className="text-[11px] text-slate-600">{spot.driverName}</div>
@@ -1843,9 +1827,94 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
                 })}
               </tbody>
             </table>
-            {filteredHotspots.length > 20 && (
-              <div className="p-3 text-center bg-slate-50 text-slate-500 text-xs border-t border-slate-200 font-medium">
-                แสดง 20 จุดเกิดเหตุที่มีความถี่สูงสุด จากทั้งหมด {filteredHotspots.length} รายการ
+            {filteredHotspots.length > 0 && (
+              <div className="p-3.5 flex flex-col md:flex-row items-center justify-between bg-slate-50 text-slate-600 text-xs border-t border-slate-200 font-medium gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span>
+                    แสดง <span className="font-bold text-slate-900">{(locationCurrentPage - 1) * locationItemsPerPage + 1}</span> -{' '}
+                    <span className="font-bold text-slate-900">{Math.min(locationCurrentPage * locationItemsPerPage, filteredHotspots.length)}</span> จากทั้งหมด{' '}
+                    <span className="font-bold text-amber-700">{filteredHotspots.length.toLocaleString()}</span> รายการจุดพิกัด
+                  </span>
+                  <div className="flex items-center space-x-1.5 border-l border-slate-200 pl-3">
+                    <span className="text-[11px] text-slate-500 font-bold">แสดงหน้าละ:</span>
+                    <select
+                      value={locationItemsPerPage}
+                      onChange={(e) => {
+                        setLocationItemsPerPage(Number(e.target.value));
+                        setLocationCurrentPage(1);
+                      }}
+                      className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs text-slate-800 font-bold focus:outline-none focus:border-amber-600 cursor-pointer shadow-xs"
+                    >
+                      <option value={10}>10 รายการ</option>
+                      <option value={20}>20 รายการ</option>
+                      <option value={50}>50 รายการ</option>
+                      <option value={100}>100 รายการ</option>
+                      <option value={200}>200 รายการ</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex items-center space-x-1.5">
+                  <button
+                    onClick={() => setLocationCurrentPage(1)}
+                    disabled={locationCurrentPage === 1}
+                    className="p-1.5 bg-white hover:bg-slate-100 disabled:opacity-30 text-slate-800 rounded-lg font-bold cursor-pointer transition-colors border border-slate-300"
+                    title="หน้าแรกสุด"
+                  >
+                    <ChevronsLeft className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    onClick={() => setLocationCurrentPage((prev) => Math.max(1, prev - 1))}
+                    disabled={locationCurrentPage === 1}
+                    className="px-2.5 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-30 text-slate-800 rounded-lg font-bold cursor-pointer transition-colors border border-slate-300 flex items-center space-x-1"
+                    title="หน้าก่อนหน้า"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span className="hidden sm:inline text-xs">ก่อนหน้า</span>
+                  </button>
+
+                  <div className="flex items-center space-x-1 px-1">
+                    {getPageNumbers(locationCurrentPage, locationTotalPages).map((p, i) =>
+                      typeof p === 'number' ? (
+                        <button
+                          key={i}
+                          onClick={() => setLocationCurrentPage(p)}
+                          className={`w-7 h-7 rounded-lg font-bold text-xs flex items-center justify-center transition-colors cursor-pointer border ${
+                            locationCurrentPage === p
+                              ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-xs'
+                              : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                          }`}
+                        >
+                          {p}
+                        </button>
+                      ) : (
+                        <span key={i} className="px-1 text-slate-400 font-bold">
+                          ...
+                        </span>
+                      )
+                    )}
+                  </div>
+
+                  <button
+                    onClick={() => setLocationCurrentPage((prev) => Math.min(locationTotalPages, prev + 1))}
+                    disabled={locationCurrentPage === locationTotalPages}
+                    className="px-2.5 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-30 text-slate-800 rounded-lg font-bold cursor-pointer transition-colors border border-slate-300 flex items-center space-x-1"
+                    title="หน้าถัดไป"
+                  >
+                    <span className="hidden sm:inline text-xs">ถัดไป</span>
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    onClick={() => setLocationCurrentPage(locationTotalPages)}
+                    disabled={locationCurrentPage === locationTotalPages}
+                    className="p-1.5 bg-white hover:bg-slate-100 disabled:opacity-30 text-slate-800 rounded-lg font-bold cursor-pointer transition-colors border border-slate-300"
+                    title="หน้าท้ายสุด"
+                  >
+                    <ChevronsRight className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             )}
           </div>

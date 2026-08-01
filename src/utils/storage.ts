@@ -12,6 +12,7 @@ import {
   InspectionChecklistCategory,
   IvmsAlarmRecord,
   TruckAlarmRecord,
+  ImportLogEntry,
 } from '../types';
 import { RAW_IVMS_DATA, INITIAL_VEHICLE_FLEET, VehicleFleetItem, INITIAL_TRUCK_ALARM_RECORDS } from '../data/ivmsData';
 import { inferMissingDriverNamesPass } from './alarmUtils';
@@ -2180,68 +2181,80 @@ export const SHEStorage = {
   getChecklist: () => getStored<InspectionChecklistCategory[]>('CHECKLIST', INITIAL_CHECKLIST_ITEMS),
   setChecklist: (data: InspectionChecklistCategory[]) => setStored('CHECKLIST', data),
 
-  getIvmsAlarms: () => getStored<IvmsAlarmRecord[]>('IVMS_ALARMS', []),
-  setIvmsAlarms: (data: IvmsAlarmRecord[]) => setStored('IVMS_ALARMS', data),
+  getIvmsAlarms: () => {
+    const isCleared = localStorage.getItem('SHE_IVMS_ALARMS_CLEARED_V1') === 'true';
+    if (isCleared) {
+      return getStored<IvmsAlarmRecord[]>('IVMS_ALARMS', []);
+    }
+    const stored = getStored<IvmsAlarmRecord[]>('IVMS_ALARMS', RAW_IVMS_DATA);
+    if (stored === null || stored === undefined) {
+      return RAW_IVMS_DATA;
+    }
+    return stored;
+  },
+  setIvmsAlarms: (data: IvmsAlarmRecord[]) => {
+    if (data.length === 0) {
+      localStorage.setItem('SHE_IVMS_ALARMS_CLEARED_V1', 'true');
+    } else {
+      localStorage.removeItem('SHE_IVMS_ALARMS_CLEARED_V1');
+    }
+    setStored('IVMS_ALARMS', data);
+  },
 
   getFatigueAlarms: () => getStored<IvmsAlarmRecord[]>('FATIGUE_ALARMS', []),
   setFatigueAlarms: (data: IvmsAlarmRecord[]) => setStored('FATIGUE_ALARMS', data),
 
   getVehicleFleet: () => {
     const isCleared = localStorage.getItem('SHE_VEHICLE_FLEET_CLEARED_V3') === 'true';
-    if (!isCleared) {
-      localStorage.setItem('SHE_VEHICLE_FLEET_CLEARED_V3', 'true');
-      setStored('VEHICLE_FLEET', []);
-      return [];
+    if (isCleared) {
+      return getStored<VehicleFleetItem[]>('VEHICLE_FLEET', []);
     }
-    return getStored<VehicleFleetItem[]>('VEHICLE_FLEET', []);
+    return getStored<VehicleFleetItem[]>('VEHICLE_FLEET', INITIAL_VEHICLE_FLEET);
   },
-  setVehicleFleet: (data: VehicleFleetItem[]) => setStored('VEHICLE_FLEET', data),
+  setVehicleFleet: (data: VehicleFleetItem[]) => {
+    if (data.length === 0) {
+      localStorage.setItem('SHE_VEHICLE_FLEET_CLEARED_V3', 'true');
+    } else {
+      localStorage.removeItem('SHE_VEHICLE_FLEET_CLEARED_V3');
+    }
+    setStored('VEHICLE_FLEET', data);
+  },
 
   getFatigueVehicleFleet: () => {
-    const isCleared = localStorage.getItem('SHE_FATIGUE_FLEET_CLEARED_V2') === 'true';
-    if (!isCleared) {
-      localStorage.setItem('SHE_FATIGUE_FLEET_CLEARED_V2', 'true');
-      setStored('FATIGUE_VEHICLE_FLEET', []);
-      return [];
-    }
     return getStored<VehicleFleetItem[]>('FATIGUE_VEHICLE_FLEET', []);
   },
   setFatigueVehicleFleet: (data: VehicleFleetItem[]) => setStored('FATIGUE_VEHICLE_FLEET', data),
 
-  getFatigueLastUpdated: () => getStored<string>('FATIGUE_LAST_UPDATED', '24 กรกฎาคม 2026 เวลา 10:00 น.'),
+  getFatigueLastUpdated: () => getStored<string>('FATIGUE_LAST_UPDATED', '15 กรกฎาคม 2569 เวลา 16:24 น.'),
   setFatigueLastUpdated: (dateTimeStr: string) => setStored('FATIGUE_LAST_UPDATED', dateTimeStr),
 
-  getIvmsLastUpdated: () => getStored<string>('IVMS_LAST_UPDATED', '24 กรกฎาคม 2026 เวลา 10:00 น.'),
+  getIvmsLastUpdated: () => getStored<string>('IVMS_LAST_UPDATED', 'ยังไม่มีการนำเข้าข้อมูล'),
   setIvmsLastUpdated: (dateTimeStr: string) => setStored('IVMS_LAST_UPDATED', dateTimeStr),
 
   getTruckAlarms: () => {
-    const isReset = localStorage.getItem('SHE_COMPLIANCE_TRUCK_ALARMS_CLEARED_V1') === 'true';
-    if (!isReset) {
-      localStorage.setItem('SHE_COMPLIANCE_TRUCK_ALARMS_CLEARED_V1', 'true');
-      setStored('TRUCK_ALARMS', []);
-      setStored('TRUCK_ALARMS_LAST_UPDATED', 'ยังไม่มีการนำเข้าข้อมูล');
-      return [];
+    const isCleared = localStorage.getItem('SHE_TRUCK_ALARMS_CLEARED_V1') === 'true';
+    if (isCleared) {
+      return getStored<TruckAlarmRecord[]>('TRUCK_ALARMS', []);
     }
-    const stored = getStored<TruckAlarmRecord[]>('TRUCK_ALARMS', []);
-    const fleet = getStored<VehicleFleetItem[]>('VEHICLE_FLEET', []);
-    const cleaned = inferMissingDriverNamesPass(stored, fleet, stored);
+    const stored = getStored<TruckAlarmRecord[]>('TRUCK_ALARMS', INITIAL_TRUCK_ALARM_RECORDS);
+    const dataToUse = (stored === null || stored === undefined) ? INITIAL_TRUCK_ALARM_RECORDS : stored;
+    const fleet = getStored<VehicleFleetItem[]>('VEHICLE_FLEET', INITIAL_VEHICLE_FLEET);
+    const cleaned = inferMissingDriverNamesPass(dataToUse, fleet, dataToUse);
     return cleaned;
   },
-  setTruckAlarms: (data: TruckAlarmRecord[]) => setStored('TRUCK_ALARMS', data),
+  setTruckAlarms: (data: TruckAlarmRecord[]) => {
+    if (data.length === 0) {
+      localStorage.setItem('SHE_TRUCK_ALARMS_CLEARED_V1', 'true');
+    } else {
+      localStorage.removeItem('SHE_TRUCK_ALARMS_CLEARED_V1');
+    }
+    setStored('TRUCK_ALARMS', data);
+  },
 
   getTruckAlarmsLastUpdated: () => getStored<string>('TRUCK_ALARMS_LAST_UPDATED', 'ยังไม่มีการนำเข้าข้อมูล'),
   setTruckAlarmsLastUpdated: (dateTimeStr: string) => setStored('TRUCK_ALARMS_LAST_UPDATED', dateTimeStr),
 
   getFatigueTruckAlarms: () => {
-    // Force reset Fatigue data to empty dataset [] separate from IVMS
-    const isReset = localStorage.getItem('SHE_COMPLIANCE_FATIGUE_RESET_V2') === 'true';
-    if (!isReset) {
-      localStorage.setItem('SHE_COMPLIANCE_FATIGUE_RESET_V2', 'true');
-      setStored('FATIGUE_TRUCK_ALARMS', []);
-      setStored('FATIGUE_ALARMS', []);
-      setStored('FATIGUE_TRUCK_ALARMS_LAST_UPDATED', 'ยังไม่มีการนำเข้าข้อมูล');
-      return [];
-    }
     const stored = getStored<TruckAlarmRecord[]>('FATIGUE_TRUCK_ALARMS', []);
     const fleet = getStored<VehicleFleetItem[]>('FATIGUE_VEHICLE_FLEET', []);
     const cleaned = inferMissingDriverNamesPass(stored, fleet, stored);
@@ -2250,19 +2263,56 @@ export const SHEStorage = {
   setFatigueTruckAlarms: (data: TruckAlarmRecord[]) => setStored('FATIGUE_TRUCK_ALARMS', data),
 
   getFatigueTruckAlarmsLastUpdated: () => {
-    const isReset = localStorage.getItem('SHE_COMPLIANCE_FATIGUE_RESET_V2') === 'true';
-    if (!isReset) {
-      return 'ยังไม่มีการนำเข้าข้อมูล';
-    }
     return getStored<string>('FATIGUE_TRUCK_ALARMS_LAST_UPDATED', 'ยังไม่มีการนำเข้าข้อมูล');
   },
   setFatigueTruckAlarmsLastUpdated: (dateTimeStr: string) => setStored('FATIGUE_TRUCK_ALARMS_LAST_UPDATED', dateTimeStr),
+
+  // Import Log Audit Trail Storage
+  getImportLogs: (): ImportLogEntry[] => {
+    return getStored<ImportLogEntry[]>('IMPORT_LOGS', []);
+  },
+  setImportLogs: (logs: ImportLogEntry[]) => setStored('IMPORT_LOGS', logs),
+  addImportLog: (entry: Omit<ImportLogEntry, 'id' | 'timestamp'> & { timestamp?: string }): ImportLogEntry => {
+    const current = getStored<ImportLogEntry[]>('IMPORT_LOGS', []);
+    const nowStr = new Date().toLocaleString('th-TH', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    const newLog: ImportLogEntry = {
+      id: `LOG-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      timestamp: entry.timestamp || nowStr,
+      status: entry.status || 'SUCCESS',
+      ...entry,
+    };
+    const updated = [newLog, ...current].slice(0, 1000); // Store up to last 1000 import logs
+    setStored('IMPORT_LOGS', updated);
+    return newLog;
+  },
+  clearImportLogs: () => setStored('IMPORT_LOGS', []),
+
+  clearIvmsManagementDataToZero: () => {
+    localStorage.setItem('SHE_IVMS_ALARMS_CLEARED_V1', 'true');
+    localStorage.setItem('SHE_TRUCK_ALARMS_CLEARED_V1', 'true');
+    localStorage.setItem('SHE_VEHICLE_FLEET_CLEARED_V3', 'true');
+
+    setStored('IVMS_ALARMS', []);
+    setStored('TRUCK_ALARMS', []);
+    setStored('VEHICLE_FLEET', []);
+    setStored('IVMS_LAST_UPDATED', 'ยังไม่มีการนำเข้าข้อมูล');
+    setStored('TRUCK_ALARMS_LAST_UPDATED', 'ยังไม่มีการนำเข้าข้อมูล');
+  },
 
   clearAllSystemDataToZero: () => {
     localStorage.setItem('SHE_COMPLIANCE_TRUCK_ALARMS_CLEARED_V1', 'true');
     localStorage.setItem('SHE_COMPLIANCE_FATIGUE_RESET_V2', 'true');
     localStorage.setItem('SHE_FATIGUE_FLEET_CLEARED_V2', 'true');
     localStorage.setItem('SHE_VEHICLE_FLEET_CLEARED_V3', 'true');
+    localStorage.setItem('SHE_IVMS_ALARMS_CLEARED_V1', 'true');
+    localStorage.setItem('SHE_TRUCK_ALARMS_CLEARED_V1', 'true');
     localStorage.setItem('SHE_SYSTEM_RESET_ZERO_V1', 'true');
 
     setStored('VEHICLE_FLEET', []);
@@ -2271,6 +2321,7 @@ export const SHEStorage = {
     setStored('FATIGUE_TRUCK_ALARMS', []);
     setStored('IVMS_ALARMS', []);
     setStored('FATIGUE_ALARMS', []);
+    setStored('IVMS_LAST_UPDATED', 'ยังไม่มีการนำเข้าข้อมูล');
     setStored('TRUCK_ALARMS_LAST_UPDATED', 'ยังไม่มีการนำเข้าข้อมูล');
     setStored('FATIGUE_TRUCK_ALARMS_LAST_UPDATED', 'ยังไม่มีการนำเข้าข้อมูล');
   },

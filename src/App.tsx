@@ -63,9 +63,8 @@ export default function App() {
 
   // Load from Storage
   useEffect(() => {
-    if (localStorage.getItem('SHE_SYSTEM_RESET_ZERO_V1') !== 'true') {
-      SHEStorage.clearAllSystemDataToZero();
-    }
+    // Clear IVMS Management data to 0 as requested
+    SHEStorage.clearIvmsManagementDataToZero();
 
     setAccidents(SHEStorage.getAccidents());
     setNearMisses(SHEStorage.getNearMisses());
@@ -409,16 +408,6 @@ export default function App() {
             <IvmsAlarmView
               ivmsData={fatigueAlarms}
               onUpdateIvmsData={handleUpdateFatigueAlarms}
-              systemName="FATIGUE"
-            />
-          )}
-
-          {activeTab === 'fatigue_vehicle_fleet' && (
-            <VehicleFleetView
-              vehicles={fatigueVehicles}
-              onUpdateVehicles={handleUpdateFatigueVehicles}
-              ivmsData={fatigueAlarms}
-              truckAlarms={fatigueTruckAlarms}
               systemName="FATIGUE"
             />
           )}

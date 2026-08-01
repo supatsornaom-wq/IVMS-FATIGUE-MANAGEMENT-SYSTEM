@@ -406,24 +406,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     });
   }, [filteredIvms, typeKey1, typeKey2, typeKey3, systemName]);
 
-  // Chart 2: Grouped Bar Chart comparing Contract Groups (COD-CLEAN/FUEL-SOUTH, STO/COD-AVIA-SOUTH, Total) across 3 selected months
+  // Chart 2: Grouped Bar Chart comparing Contract Groups (COD-CLEAN/FUEL-SOUTH, STO/COD-AVIA-SOUTH, Total) across 3 selected months sorted chronologically
+  const MONTH_ORDER_MAP: Record<string, number> = {
+    JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6,
+    JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12
+  };
+
+  const sortedMonths = useMemo(() => {
+    const list = [groupMonth1, groupMonth2, groupMonth3];
+    return [...list].sort((a, b) => (MONTH_ORDER_MAP[a] || 0) - (MONTH_ORDER_MAP[b] || 0));
+  }, [groupMonth1, groupMonth2, groupMonth3]);
+
+  const sM1 = sortedMonths[0];
+  const sM2 = sortedMonths[1];
+  const sM3 = sortedMonths[2];
+
   const month1Key = useMemo(() => {
-    const shortM = groupMonth1.charAt(0).toUpperCase() + groupMonth1.slice(1).toLowerCase();
+    const shortM = sM1.charAt(0).toUpperCase() + sM1.slice(1).toLowerCase();
     const beYear = String((groupYear || 2026) + 543).slice(-2);
     return `${shortM}-${beYear}`;
-  }, [groupMonth1, groupYear]);
+  }, [sM1, groupYear]);
 
   const month2Key = useMemo(() => {
-    const shortM = groupMonth2.charAt(0).toUpperCase() + groupMonth2.slice(1).toLowerCase();
+    const shortM = sM2.charAt(0).toUpperCase() + sM2.slice(1).toLowerCase();
     const beYear = String((groupYear || 2026) + 543).slice(-2);
     return `${shortM}-${beYear}`;
-  }, [groupMonth2, groupYear]);
+  }, [sM2, groupYear]);
 
   const month3Key = useMemo(() => {
-    const shortM = groupMonth3.charAt(0).toUpperCase() + groupMonth3.slice(1).toLowerCase();
+    const shortM = sM3.charAt(0).toUpperCase() + sM3.slice(1).toLowerCase();
     const beYear = String((groupYear || 2026) + 543).slice(-2);
     return `${shortM}-${beYear}`;
-  }, [groupMonth3, groupYear]);
+  }, [sM3, groupYear]);
 
   const groupComparisonData = useMemo(() => {
     const getSum = (mCode: string, gName: string) => {
@@ -441,11 +455,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     return categories.map((cat) => ({
       groupName: cat,
-      [month1Key]: getSum(groupMonth1, cat),
-      [month2Key]: getSum(groupMonth2, cat),
-      [month3Key]: getSum(groupMonth3, cat),
+      [month1Key]: getSum(sM1, cat),
+      [month2Key]: getSum(sM2, cat),
+      [month3Key]: getSum(sM3, cat),
     }));
-  }, [allIvmsData, groupMonth1, groupMonth2, groupMonth3, groupYear, month1Key, month2Key, month3Key]);
+  }, [allIvmsData, sM1, sM2, sM3, groupYear, month1Key, month2Key, month3Key]);
 
   // Chart 3: Top BAD Alarm Event Horizontal Ranking
   const topEventsData = useMemo(() => {
@@ -1017,9 +1031,36 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <Tooltip
                     contentStyle={{ backgroundColor: '#ffffff', borderColor: '#cbd5e1', borderRadius: '8px', color: '#0f172a', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }}
                   />
-                  <Bar dataKey={typeKey1} stackId="a" fill="#f43f5e" radius={[0, 0, 0, 0]} />
-                  <Bar dataKey={typeKey2} stackId="a" fill="#f59e0b" radius={[0, 0, 0, 0]} />
-                  <Bar dataKey={typeKey3} stackId="a" fill="#10b981" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey={typeKey1} stackId="a" fill="#f43f5e" radius={[0, 0, 0, 0]}>
+                    <LabelList
+                      dataKey={typeKey1}
+                      position="center"
+                      fill="#ffffff"
+                      fontSize={11}
+                      fontWeight={700}
+                      formatter={(val: any) => (val && Number(val) > 0 ? Number(val).toLocaleString() : '')}
+                    />
+                  </Bar>
+                  <Bar dataKey={typeKey2} stackId="a" fill="#f59e0b" radius={[0, 0, 0, 0]}>
+                    <LabelList
+                      dataKey={typeKey2}
+                      position="center"
+                      fill="#ffffff"
+                      fontSize={11}
+                      fontWeight={700}
+                      formatter={(val: any) => (val && Number(val) > 0 ? Number(val).toLocaleString() : '')}
+                    />
+                  </Bar>
+                  <Bar dataKey={typeKey3} stackId="a" fill="#10b981" radius={[4, 4, 0, 0]}>
+                    <LabelList
+                      dataKey={typeKey3}
+                      position="center"
+                      fill="#ffffff"
+                      fontSize={11}
+                      fontWeight={700}
+                      formatter={(val: any) => (val && Number(val) > 0 ? Number(val).toLocaleString() : '')}
+                    />
+                  </Bar>
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -1302,7 +1343,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       wrapperStyle={{ paddingTop: '8px', fontSize: '11px' }}
                       formatter={(value) => <span className="text-slate-800 font-semibold px-1">{value}</span>}
                     />
-                    <Bar dataKey={month1Key} fill="#1d6ec0" radius={[3, 3, 0, 0]}>
+                    <Bar dataKey={month1Key} name={month1Key} fill="#1d6ec0" radius={[3, 3, 0, 0]}>
                       <LabelList
                         dataKey={month1Key}
                         position="top"
@@ -1312,7 +1353,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         formatter={(v: number) => (v > 0 ? v.toLocaleString() : '')}
                       />
                     </Bar>
-                    <Bar dataKey={month2Key} fill="#0292cf" radius={[3, 3, 0, 0]}>
+                    <Bar dataKey={month2Key} name={month2Key} fill="#0292cf" radius={[3, 3, 0, 0]}>
                       <LabelList
                         dataKey={month2Key}
                         position="top"
@@ -1322,7 +1363,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         formatter={(v: number) => (v > 0 ? v.toLocaleString() : '')}
                       />
                     </Bar>
-                    <Bar dataKey={month3Key} fill="#00c7db" radius={[3, 3, 0, 0]}>
+                    <Bar dataKey={month3Key} name={month3Key} fill="#00c7db" radius={[3, 3, 0, 0]}>
                       <LabelList
                         dataKey={month3Key}
                         position="top"

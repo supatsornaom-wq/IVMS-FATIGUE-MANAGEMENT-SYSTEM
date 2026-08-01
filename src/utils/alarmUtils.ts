@@ -71,9 +71,30 @@ export const EXCLUDED_ALARM_EVENTS = [
 ] as const;
 
 /**
+ * Checks if an event is related to Speed / Speeding (ความเร็ว).
+ * Speed alarms are IVMS / Safety alarms and MUST be excluded from FATIGUE MANAGEMENT.
+ */
+export function isSpeedAlarmEvent(rawEvent?: string): boolean {
+  if (!rawEvent) return false;
+  const clean = String(rawEvent).trim().toLowerCase();
+  return (
+    clean.includes('ความเร็ว') ||
+    clean.includes('speed') ||
+    clean.includes('speeding') ||
+    clean.includes('overspeed') ||
+    clean.includes('over speed') ||
+    clean.includes('ขับเร็ว') ||
+    clean.includes('สิบล้อขับเร็ว') ||
+    clean.includes('กึ่งพ่วงขับเร็ว') ||
+    clean.includes('km/h') ||
+    clean.includes('kph')
+  );
+}
+
+/**
  * Check if an event name is one of the excluded events that should be omitted from the system.
  */
-export function isExcludedAlarmEvent(rawEvent?: string): boolean {
+export function isExcludedAlarmEvent(rawEvent?: string, systemName?: string): boolean {
   if (!rawEvent) return false;
   const clean = String(rawEvent).trim();
   if (
@@ -92,6 +113,10 @@ export function isExcludedAlarmEvent(rawEvent?: string): boolean {
   ) {
     return true;
   }
+  // For FATIGUE MANAGEMENT: Exclude all Speed / Speeding alarms completely
+  if (systemName === 'FATIGUE' && isSpeedAlarmEvent(clean)) {
+    return true;
+  }
   return false;
 }
 
@@ -105,44 +130,48 @@ export function getAlarmTypeForEvent(rawEvent?: string, systemName?: string): st
     return systemName === 'FATIGUE' ? 'Fatigue' : 'Checking alarm';
   }
   const clean = String(rawEvent).trim();
+  const lower = clean.toLowerCase();
 
   if (systemName === 'FATIGUE') {
     if (
+      lower.includes('microsleep') ||
+      lower.includes('drowsy') ||
+      lower.includes('drowsiness') ||
+      lower.includes('sleep') ||
+      lower.includes('fatigue') ||
       clean.includes('ง่วง') ||
+      clean.includes('หลับใน') ||
       clean.includes('หลับตา') ||
       clean.includes('หาว') ||
       clean.includes('เหนื่อยล้า') ||
-      clean.toLowerCase().includes('fatigue') ||
-      clean.toLowerCase().includes('sleep')
+      clean.includes('เพลีย')
     ) {
       return 'Fatigue';
     }
     if (
-      clean.includes('สมาธิ') ||
-      clean.includes('ไม่มองทาง') ||
-      clean.includes('โทรศัพท์') ||
-      clean.includes('สูบบุหรี่') ||
-      clean.includes('มองข้าง') ||
-      clean.includes('ก้มหน้า') ||
-      clean.includes('เหม่อลอย') ||
-      clean.toLowerCase().includes('attention') ||
-      clean.toLowerCase().includes('phone')
-    ) {
-      return 'Attention off road';
-    }
-    if (
-      clean.includes('กล้อง') ||
-      clean.includes('ปิดบัง') ||
-      clean.includes('มุมมอง') ||
-      clean.includes('เบี่ยงเบน') ||
-      clean.includes('ไม่สะอาด') ||
+      lower.includes('field of view') ||
+      lower.includes('fov') ||
+      lower.includes('exception') ||
+      lower.includes('misaligned') ||
+      lower.includes('focus') ||
+      lower.includes('obscured') ||
+      lower.includes('out of position') ||
+      lower.includes('sensors covered') ||
+      lower.includes('sensor covered') ||
+      lower.includes('fatigue ไม่พร้อม') ||
+      clean.includes('มุมมองกล้อง') ||
+      clean.includes('กล้องเบลอ') ||
+      clean.includes('ปิดบังใบหน้า') ||
       clean.includes('ตรวจไม่พบ') ||
-      clean.toLowerCase().includes('field of view') ||
-      clean.toLowerCase().includes('fov')
+      clean.includes('เลนส์กล้อง') ||
+      clean.includes('ไม่พร้อมใช้งาน') ||
+      clean.includes('กล้องเอียง') ||
+      clean.includes('กล้องหลุดโฟกัส') ||
+      clean.includes('บดบัง')
     ) {
       return 'Field of view exception';
     }
-    return 'Fatigue';
+    return 'Attention off road';
   }
 
   // 1. Safety Alarm
@@ -222,8 +251,52 @@ export function getAlarmTypeForEvent(rawEvent?: string, systemName?: string): st
  * Normalizes raw event names into standard Thai event descriptions
  */
 export function normalizeEventName(rawEvent?: string): string {
-  if (!rawEvent) return 'เหตุการณ์ทั่วไป';
-  const clean = String(rawEvent).trim();
+  if (!rawEvent) return 'MDVR ไม่พร้อมใช้งาน';
+  let clean = String(rawEvent).replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+  // Standardize horizontal matrix headers from Excel files
+  if (clean.includes('พขร') && clean.includes('รูดบัตร') && (clean.includes('SAP') || clean.includes('sap'))) {
+    return 'พขร.ที่รูดบัตรไม่ตรงกับ SAP';
+  }
+  if (clean.includes('สิบล้อ') && clean.includes('3 ครั้ง')) {
+    return 'สิบล้อขับเร็วมากกว่า 3 ครั้ง ใน 1 ชม.';
+  }
+  if (clean.includes('กึ่งพ่วง') && clean.includes('3 ครั้ง')) {
+    return 'กึ่งพ่วงขับเร็วมากกว่า 3 ครั้ง ใน 1 ชม.';
+  }
+  if ((clean.includes('เบรก') || clean.includes('เบรค')) && clean.includes('3 ครั้ง')) {
+    return 'เบรกกะทันหัน 3 ครั้ง ใน 1 ชม.';
+  }
+  if (clean.includes('สิบล้อ') && clean.includes('ความเร็ว')) {
+    return 'ความเร็วเกินกำหนดสิบล้อ';
+  }
+  if (clean.includes('กึ่งพ่วง') && clean.includes('ความเร็ว')) {
+    return 'ความเร็วเกินกำหนดกึ่งพ่วง';
+  }
+  if (clean.includes('ออกนอก') && (clean.includes('เส้นทาง') || clean.includes('จุด'))) {
+    return 'รถออกนอกเส้นทางที่กำหนด';
+  }
+  if (clean.includes('ออกตัว') && clean.includes('กระชาก')) {
+    return 'ออกตัวกระชาก';
+  }
+  if (clean.includes('เบรกกะทันหัน') || clean.includes('เบรคกะทันหัน')) {
+    return 'เบรกกะทันหัน';
+  }
+  if (clean.includes('ไม่ได้รูดบัตร') || clean === 'ไม่รูดบัตร') {
+    return 'ไม่ได้รูดบัตร';
+  }
+  if (clean.includes('ระบบไฟ') && clean.includes('GPS')) {
+    return 'ระบบไฟ GPS ผิดปกติ';
+  }
+  if (clean.includes('GPS') && (clean.includes('ถอด') || clean.includes('หลุดหลวม'))) {
+    return 'GPS ถูกถอด/หลุดหลวม';
+  }
+  if (clean.toLowerCase().includes('fatigue') && clean.includes('ไม่พร้อม')) {
+    return 'Fatigue ไม่พร้อมใช้งาน';
+  }
+  if (clean.includes('จอดรถติดเครื่อง')) {
+    return 'จอดรถติดเครื่องนานเกินกว่ากำหนด';
+  }
 
   if (
     clean === 'ความเร็วเกินกำหนด' ||
@@ -231,9 +304,6 @@ export function normalizeEventName(rawEvent?: string): string {
     clean === 'ความเร็วเกินกำหนด (Speeding)'
   ) {
     return 'ความเร็วเกินกำหนดกึ่งพ่วง';
-  }
-  if (clean.includes('สิบล้อ') && clean.includes('ความเร็ว')) {
-    return 'ความเร็วเกินกำหนดสิบล้อ';
   }
   if (clean.includes('พื้นที่ควบคุม') && clean.includes('ความเร็ว')) {
     return 'ความเร็วเกินกำหนดในพื้นที่ควบคุม';
@@ -272,44 +342,145 @@ export function normalizeEventName(rawEvent?: string): string {
     return 'มีการกดปุ่มฉุกเฉิน';
   }
 
-  // Fatigue events mapping
-  if (clean.includes('microsleep') || clean === 'อาการง่วงนอน / หลับตา' || clean.includes('ง่วง')) {
+  // Fatigue events mapping (Detailed & Accurate)
+  const lowerEv = clean.toLowerCase();
+
+  // 1. Fatigue category
+  if (
+    lowerEv.includes('microsleep') ||
+    lowerEv.includes('micro sleep') ||
+    clean.includes('หลับใน') ||
+    clean.includes('อาการง่วงนอน') ||
+    clean.includes('ง่วง') ||
+    clean.includes('หลับตาขีดสุด') ||
+    clean.includes('หลับตาชั่วขณะ')
+  ) {
     return 'Fatigue - microsleep';
   }
-  if (clean.includes('drowsiness') || clean.includes('หาว') || clean.includes('เหนื่อยล้า')) {
+  if (
+    lowerEv.includes('drowsiness') ||
+    lowerEv.includes('drowsy') ||
+    clean.includes('หาว') ||
+    clean.includes('เหนื่อยล้า') ||
+    clean.includes('เพลีย') ||
+    clean.includes('หาวนอน')
+  ) {
     return 'Fatigue - drowsiness';
   }
-  if (clean.includes('cell phone') || clean === 'พขร. ใช้โทรศัพท์ขณะขับขี่') {
+
+  // 2. Attention off road category
+  if (
+    lowerEv.includes('cell phone') ||
+    lowerEv.includes('mobile phone') ||
+    lowerEv.includes('phone use') ||
+    clean.includes('โทรศัพท์') ||
+    clean.includes('ใช้โทรศัพท์') ||
+    clean.includes('คุยโทรศัพท์') ||
+    clean.includes('เล่นโทรศัพท์')
+  ) {
     return 'Attention off road - cell phone use';
   }
-  if (clean.toLowerCase().includes('other distraction') || clean.includes('distraction อื่นๆ')) {
-    return 'Attention off road - Other distraction';
-  }
-  if (clean === 'notifiable distracted driving') {
+  if (
+    lowerEv.includes('notifiable distracted driving') ||
+    clean.includes('เสียสมาธิร้ายแรง') ||
+    clean.includes('แจ้งเตือนการเสียสมาธิ')
+  ) {
     return 'Attention off road - notifiable distracted driving';
   }
-  if (clean === 'notifiable eye closure') {
+  if (
+    lowerEv.includes('notifiable eye closure') ||
+    clean.includes('หลับตาต่อเนื่อง') ||
+    clean.includes('หลับตาระยะยาว')
+  ) {
     return 'Attention off road - notifiable eye closure';
   }
-  if (clean.includes('distracted') || clean.includes('สมาธิ') || clean.includes('ไม่มองทาง') || clean.includes('สูบบุหรี่') || clean.includes('มองข้าง') || clean.includes('ก้มหน้า') || clean.includes('เหม่อลอย')) {
+  if (
+    lowerEv.includes('other distraction') ||
+    clean.includes('distraction อื่นๆ') ||
+    clean.includes('สิ่งรบกวนอื่นๆ')
+  ) {
+    return 'Attention off road - Other distraction';
+  }
+  if (
+    lowerEv.includes('distracted') ||
+    lowerEv.includes('distraction') ||
+    lowerEv.includes('looking away') ||
+    lowerEv.includes('looking down') ||
+    lowerEv.includes('inattention') ||
+    clean.includes('สมาธิ') ||
+    clean.includes('เสียสมาธิ') ||
+    clean.includes('ไม่มองทาง') ||
+    clean.includes('สูบบุหรี่') ||
+    clean.includes('มองข้าง') ||
+    clean.includes('ก้มหน้า') ||
+    clean.includes('เหม่อลอย') ||
+    clean.includes('ละสายตา') ||
+    clean.includes('หันมองข้าง') ||
+    clean.includes('กินอาหาร') ||
+    clean.includes('ทานอาหาร') ||
+    clean.includes('ดื่มน้ำ')
+  ) {
     return 'Attention off road - distracted driving';
   }
-  if (clean.includes('camera misaligned') || clean === 'มุมมองกล้องเบี่ยงเบน') {
+
+  // 3. Field of view exception category
+  if (
+    lowerEv.includes('camera misaligned') ||
+    lowerEv.includes('misaligned') ||
+    clean.includes('มุมมองกล้องเบี่ยงเบน') ||
+    clean.includes('มุมกล้องเบี่ยงเบน') ||
+    clean.includes('กล้องเอียง') ||
+    clean.includes('มุมกล้องเคลื่อน')
+  ) {
     return 'Field of view exception - camera misaligned';
   }
-  if (clean.includes('camera out of focus')) {
+  if (
+    lowerEv.includes('camera out of focus') ||
+    lowerEv.includes('out of focus') ||
+    clean.includes('กล้องเบลอ') ||
+    clean.includes('กล้องไม่ชัด') ||
+    clean.includes('หลุดโฟกัส')
+  ) {
     return 'Field of view exception - camera out of focus';
   }
-  if (clean.includes('facial features obscured') || clean === 'กล้องถูกปิดบัง / บดบัง') {
+  if (
+    lowerEv.includes('facial features obscured') ||
+    lowerEv.includes('features obscured') ||
+    clean.includes('กล้องถูกปิดบัง') ||
+    clean.includes('บดบังใบหน้า') ||
+    clean.includes('ปิดบังกล้อง') ||
+    clean.includes('สวมแว่นดำ') ||
+    clean.includes('สวมหมวกบดบัง')
+  ) {
     return 'Field of view exception - facial features obscured';
   }
-  if (clean.includes('operator out of position') || clean === 'ตรวจไม่พบ พขร. ในมุมมองกล้อง') {
+  if (
+    lowerEv.includes('operator out of position') ||
+    lowerEv.includes('out of position') ||
+    clean.includes('ตรวจไม่พบ พขร') ||
+    clean.includes('ไม่พบคนขับ') ||
+    clean.includes('ไม่อยู่ในตำแหน่ง')
+  ) {
     return 'Field of view exception - operator out of position';
   }
-  if (clean.includes('sensors covered') || clean === 'เลนส์กล้องไม่สะอาด / มีสิ่งกีดขวาง') {
+  if (
+    lowerEv.includes('sensors covered') ||
+    lowerEv.includes('sensor covered') ||
+    lowerEv.includes('sensor blocked') ||
+    clean.includes('เลนส์กล้องไม่สะอาด') ||
+    clean.includes('เซ็นเซอร์ถูกปิดบัง') ||
+    clean.includes('เลนส์สกปรก')
+  ) {
     return 'Field of view exception - sensors covered';
   }
-  if (clean.includes('fatigue ไม่พร้อมใช้งาน') || clean === 'กล้อง / เซ็นเซอร์ขัดข้อง') {
+  if (
+    lowerEv.includes('fatigue ไม่พร้อม') ||
+    lowerEv.includes('dms unavailable') ||
+    clean.includes('fatigue ไม่พร้อมใช้งาน') ||
+    clean.includes('กล้อง / เซ็นเซอร์ขัดข้อง') ||
+    clean.includes('ระบบ fatigue ขัดข้อง') ||
+    clean.includes('dms ไม่พร้อม')
+  ) {
     return 'Field of view exception - fatigue ไม่พร้อมใช้งาน';
   }
 
@@ -327,6 +498,7 @@ export function normalizeContractGroup(rawGroup?: string, fallbackContext?: stri
 
   if (
     combined.includes('AVIA') ||
+    combined.includes('STO') ||
     combined.includes('STO/COD-AVIA-SOUTH') ||
     combined.includes('STO-COD-AVIA-SOUTH') ||
     combined.includes('COD-AVIA') ||
@@ -338,26 +510,43 @@ export function normalizeContractGroup(rawGroup?: string, fallbackContext?: stri
   }
 
   if (
-    combined.includes('SOUTH-S') ||
-    combined.endsWith('-S') ||
-    combined.includes('FUEL-SOUTH-S') ||
-    combined.includes('FUEL-SOUTH S')
-  ) {
-    return 'COD-CLEAN/FUEL-SOUTH';
-  }
-
-  if (
-    combined.includes('COD-CLEAN-FUEL-SOUTH') ||
+    combined.includes('CLEAN') ||
+    combined.includes('FUEL') ||
+    combined.includes('COD-CLEAN') ||
     combined.includes('COD-CLEAN/FUEL-SOUTH') ||
-    combined.includes('CLEAN-FUEL-SOUTH') ||
-    combined.includes('CLEAN/FUEL-SOUTH') ||
+    combined.includes('COD-CLEAN-FUEL-SOUTH') ||
     combined.includes('CLEAN-FUEL') ||
     combined.includes('CLEAN/FUEL')
   ) {
     return 'COD-CLEAN/FUEL-SOUTH';
   }
 
-  return rawGroup ? String(rawGroup).trim() : 'COD-CLEAN/FUEL-SOUTH';
+  // Check known AVIA vehicle plates e.g. 70-4331, 70-4350, 70-5824, 70-5834, 70-5911, 70-5405, 70-5604, 70-5894, 70-5932
+  if (
+    combined.includes('4331') ||
+    combined.includes('4350') ||
+    combined.includes('5824') ||
+    combined.includes('5834') ||
+    combined.includes('5911') ||
+    combined.includes('5405') ||
+    combined.includes('5604') ||
+    combined.includes('5894') ||
+    combined.includes('5932')
+  ) {
+    return 'STO/COD-AVIA-SOUTH';
+  }
+
+  // If rawGroup is generic (Sheet1, Sheet 1, Table 1, Sheet, Table, Page, Default, Main, Data, etc.), reject it!
+  const isGenericGroup = !rawGroup || /^(sheet|table|page|default|main|data|sheet\d+|table\d+|sheet_\d+|-|null|undefined)$/i.test(String(rawGroup).trim());
+
+  if (!isGenericGroup && rawGroup && String(rawGroup).trim() !== '' && String(rawGroup).trim() !== '-') {
+    const rawUpper = String(rawGroup).trim().toUpperCase();
+    if (rawUpper.includes('AVIA') || rawUpper.includes('STO')) return 'STO/COD-AVIA-SOUTH';
+    if (rawUpper.includes('CLEAN') || rawUpper.includes('FUEL') || rawUpper.includes('SOUTH')) return 'COD-CLEAN/FUEL-SOUTH';
+    return String(rawGroup).trim();
+  }
+
+  return 'COD-CLEAN/FUEL-SOUTH';
 }
 
 /**
@@ -387,15 +576,16 @@ export function normalizePlateValue(plateStr?: string): string {
  * Extracts Year, Month, Day, Hour, Minute, Second, Plate, and Event from a record
  */
 export function extractDeduplicationFields(record: any) {
-  let year = normalizeYearValue(record.year);
-  let month = record.monthNo || record.month || 1;
+  let year = normalizeYearValue(record.year || record.eventDate || record.date);
+  const mInfo = normalizeMonthNameAndNo(record.monthNo || record.month || record.eventDate || record.date);
+  let month = mInfo.monthNo;
   let day = record.day || 1;
   let hour = 0;
   let minute = 0;
   let second = 0;
 
   // Extract from full date string if available (e.g. '2026-07-25', '25/07/2026', '2026-07-25 14:30:15')
-  const dateStr = record.date || record.incidentDate || record.importedAt || record.timestamp || '';
+  const dateStr = record.eventDate || record.date || record.incidentDate || record.importedAt || record.timestamp || '';
   if (typeof dateStr === 'string' && dateStr.trim().length > 0) {
     const dateMatch = dateStr.match(/(\d{4}|\d{2})[-/](\d{1,2})[-/](\d{1,2})/);
     if (dateMatch) {
@@ -422,7 +612,7 @@ export function extractDeduplicationFields(record: any) {
 
   return {
     year,
-    month: String(month).toUpperCase(),
+    month,
     day,
     hour,
     minute,
@@ -485,7 +675,11 @@ export function normalizeDriverName(
 export function normalizeVehiclePlate(rawPlate?: string): string {
   if (!rawPlate) return '-';
   let str = String(rawPlate).trim();
-  if (!str || str === '-' || str === 'ALL' || str === 'null' || str === 'undefined') {
+  if (!str || str === '-' || str === 'ALL' || str === 'null' || str === 'undefined' || /^(sheet|table|page|default|main|data|sheet\d+|table\d+)$/i.test(str)) {
+    return '-';
+  }
+  // Reject small pure sequence numbers (e.g. 1, 2, 3... 999) without hyphens or Thai letters
+  if (/^\d{1,3}$/.test(str)) {
     return '-';
   }
   // Remove excessive whitespace
@@ -502,53 +696,180 @@ export function normalizeVehiclePlate(rawPlate?: string): string {
 }
 
 /**
+ * Normalizes raw date representation (Excel serial numbers, JS Date, ISO strings, Thai dates, etc.)
+ * into a clean standard date string (e.g. "2026-07-24 10:15:00" or "2026-07-24").
+ */
+export function normalizeEventDate(rawDate?: any): string {
+  if (rawDate === undefined || rawDate === null || rawDate === '') return '';
+
+  // 1. If it's a JS Date
+  if (rawDate instanceof Date && !isNaN(rawDate.getTime())) {
+    const y = rawDate.getFullYear();
+    const m = String(rawDate.getMonth() + 1).padStart(2, '0');
+    const d = String(rawDate.getDate()).padStart(2, '0');
+    const hh = String(rawDate.getHours()).padStart(2, '0');
+    const mm = String(rawDate.getMinutes()).padStart(2, '0');
+    const ss = String(rawDate.getSeconds()).padStart(2, '0');
+    const timePart = (hh !== '00' || mm !== '00' || ss !== '00') ? ` ${hh}:${mm}:${ss}` : '';
+    return `${d}/${m}/${y}${timePart}`;
+  }
+
+  // 2. If it's an Excel serial date number e.g. 45678 or 45678.427
+  if (typeof rawDate === 'number' && rawDate > 30000 && rawDate < 60000) {
+    const jsDate = new Date(Math.round((rawDate - 25569) * 86400 * 1000));
+    if (!isNaN(jsDate.getTime())) {
+      const y = jsDate.getUTCFullYear();
+      const m = String(jsDate.getUTCMonth() + 1).padStart(2, '0');
+      const d = String(jsDate.getUTCDate()).padStart(2, '0');
+      const hh = String(jsDate.getUTCHours()).padStart(2, '0');
+      const mm = String(jsDate.getUTCMinutes()).padStart(2, '0');
+      const ss = String(jsDate.getUTCSeconds()).padStart(2, '0');
+      const timePart = (hh !== '00' || mm !== '00' || ss !== '00') ? ` ${hh}:${mm}:${ss}` : '';
+      return `${d}/${m}/${y}${timePart}`;
+    }
+  }
+
+  const str = String(rawDate).trim();
+  if (!str || str === '-' || str === 'undefined' || str === 'null') return '';
+
+  // 3. DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY format (e.g. 01/01/2026 or 01/01/2026 10:15:00 or 01/01/2569)
+  const dmyMatch = str.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})(?:[\sT](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+  if (dmyMatch) {
+    const d = String(dmyMatch[1]).padStart(2, '0');
+    const m = String(dmyMatch[2]).padStart(2, '0');
+    let y = Number(dmyMatch[3]);
+    if (y < 100) y += 2000;
+    if (y > 2500) y -= 543;
+    const hh = dmyMatch[4] ? String(dmyMatch[4]).padStart(2, '0') : '';
+    const mm = dmyMatch[5] ? String(dmyMatch[5]).padStart(2, '0') : '';
+    const ss = dmyMatch[6] ? String(dmyMatch[6]).padStart(2, '0') : '';
+    const timePart = hh ? (ss ? ` ${hh}:${mm}:${ss}` : ` ${hh}:${mm}`) : '';
+    return `${d}/${m}/${y}${timePart}`;
+  }
+
+  // 4. ISO / YYYY-MM-DD or YYYY/MM/DD HH:mm:ss format (e.g. 2026-01-01)
+  const isoMatch = str.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[\sT](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+  if (isoMatch) {
+    let y = Number(isoMatch[1]);
+    if (y > 2500) y -= 543;
+    const m = String(isoMatch[2]).padStart(2, '0');
+    const d = String(isoMatch[3]).padStart(2, '0');
+    const hh = isoMatch[4] ? String(isoMatch[4]).padStart(2, '0') : '';
+    const mm = isoMatch[5] ? String(isoMatch[5]).padStart(2, '0') : '';
+    const ss = isoMatch[6] ? String(isoMatch[6]).padStart(2, '0') : '';
+    const timePart = hh ? (ss ? ` ${hh}:${mm}:${ss}` : ` ${hh}:${mm}`) : '';
+    return `${d}/${m}/${y}${timePart}`;
+  }
+
+  // 5. Thai text date e.g. "1 ม.ค. 2026" or "01 มกราคม 2569 10:15"
+  const thaiTextMatch = str.match(/(\d{1,2})\s+([ก-ฮa-zA-Z.]+)\s+(\d{2,4})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+  if (thaiTextMatch) {
+    const d = String(thaiTextMatch[1]).padStart(2, '0');
+    const monthText = thaiTextMatch[2];
+    let y = Number(thaiTextMatch[3]);
+    if (y < 100) y += 2000;
+    if (y > 2500) y -= 543;
+    const monthInfo = normalizeMonthNameAndNo(monthText);
+    const m = String(monthInfo.monthNo).padStart(2, '0');
+    const hh = thaiTextMatch[4] ? String(thaiTextMatch[4]).padStart(2, '0') : '';
+    const mm = thaiTextMatch[5] ? String(thaiTextMatch[5]).padStart(2, '0') : '';
+    const ss = thaiTextMatch[6] ? String(thaiTextMatch[6]).padStart(2, '0') : '';
+    const timePart = hh ? (ss ? ` ${hh}:${mm}:${ss}` : ` ${hh}:${mm}`) : '';
+    return `${d}/${m}/${y}${timePart}`;
+  }
+
+  return str;
+}
+
+/**
  * Maps raw month representations (Thai names, numbers, English short codes)
  * to standard monthNo (1-12) and English short code ('JAN'-'DEC').
  */
 export function normalizeMonthNameAndNo(rawMonth?: any): { monthNo: number; month: string } {
+  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
   if (rawMonth === undefined || rawMonth === null || rawMonth === '') {
     return { monthNo: 1, month: 'JAN' };
   }
 
-  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-  const str = String(rawMonth).trim().toLowerCase();
+  // Handle JS Date object
+  if (rawMonth instanceof Date && !isNaN(rawMonth.getTime())) {
+    const m = rawMonth.getMonth() + 1;
+    return { monthNo: m, month: months[m - 1] };
+  }
 
-  // 1. Check if it's a date string like '2026-07-27' or '2026/07/28' or '27/07/2026' or '27-07-2026'
+  const str = String(rawMonth).trim();
+  const lower = str.toLowerCase();
+
+  // 1. Thai & English explicit month name matching (highest priority)
+  if (lower.includes('พฤษ') || lower.includes('พ.ค') || lower.includes('พค') || lower.includes('may')) {
+    return { monthNo: 5, month: 'MAY' };
+  }
+  if (lower.includes('มก') || lower.includes('ม.ค') || lower.includes('มค') || lower.includes('jan')) {
+    return { monthNo: 1, month: 'JAN' };
+  }
+  if (lower.includes('กุม') || lower.includes('ก.พ') || lower.includes('กพ') || lower.includes('feb')) {
+    return { monthNo: 2, month: 'FEB' };
+  }
+  if (lower.includes('มีน') || lower.includes('มี.ค') || lower.includes('มีค') || lower.includes('mar')) {
+    return { monthNo: 3, month: 'MAR' };
+  }
+  if (lower.includes('เมษ') || lower.includes('เม.ย') || lower.includes('เมย') || lower.includes('apr')) {
+    return { monthNo: 4, month: 'APR' };
+  }
+  if (lower.includes('มิถุ') || lower.includes('มิ.ย') || lower.includes('มิย') || lower.includes('jun')) {
+    return { monthNo: 6, month: 'JUN' };
+  }
+  if (lower.includes('กรก') || lower.includes('ก.ค') || lower.includes('กรค') || lower.includes('jul')) {
+    return { monthNo: 7, month: 'JUL' };
+  }
+  if (lower.includes('สิง') || lower.includes('ส.ค') || lower.includes('สค') || lower.includes('aug')) {
+    return { monthNo: 8, month: 'AUG' };
+  }
+  if (lower.includes('กัน') || lower.includes('ก.ย') || lower.includes('กย') || lower.includes('sep')) {
+    return { monthNo: 9, month: 'SEP' };
+  }
+  if (lower.includes('ตุล') || lower.includes('ต.ค') || lower.includes('ตค') || lower.includes('oct')) {
+    return { monthNo: 10, month: 'OCT' };
+  }
+  if (lower.includes('พฤศ') || lower.includes('พ.ย') || lower.includes('พย') || lower.includes('nov')) {
+    return { monthNo: 11, month: 'NOV' };
+  }
+  if (lower.includes('ธัน') || lower.includes('ธ.ค') || lower.includes('ธค') || lower.includes('dec')) {
+    return { monthNo: 12, month: 'DEC' };
+  }
+
+  // 2. YYYY-MM-DD or DD/MM/YYYY or YYYY/MM/DD
   const isoMatch = str.match(/^(\d{4})[\-\/](\d{1,2})[\-\/](\d{1,2})/);
   if (isoMatch) {
     const m = Number(isoMatch[2]);
-    if (m >= 1 && m <= 12) {
-      return { monthNo: m, month: months[m - 1] };
-    }
+    if (m >= 1 && m <= 12) return { monthNo: m, month: months[m - 1] };
   }
 
   const dmyMatch = str.match(/^(\d{1,2})[\-\/](\d{1,2})[\-\/](\d{2,4})/);
   if (dmyMatch) {
     const m = Number(dmyMatch[2]);
-    if (m >= 1 && m <= 12) {
-      return { monthNo: m, month: months[m - 1] };
-    }
+    if (m >= 1 && m <= 12) return { monthNo: m, month: months[m - 1] };
   }
 
-  // 2. Check if single number string
+  // 3. MM/YYYY or YYYY-MM or YYYY/MM or MM-YYYY (e.g. "05/2026", "2026-05", "05/2569")
+  const ymMatch = str.match(/^(\d{4})[\-\/](\d{1,2})$/);
+  if (ymMatch) {
+    const m = Number(ymMatch[2]);
+    if (m >= 1 && m <= 12) return { monthNo: m, month: months[m - 1] };
+  }
+
+  const myMatch = str.match(/^(\d{1,2})[\-\/](\d{2,4})$/);
+  if (myMatch) {
+    const m = Number(myMatch[1]);
+    if (m >= 1 && m <= 12) return { monthNo: m, month: months[m - 1] };
+  }
+
+  // 4. Single or double digit month number (e.g. "5" or "05")
   const num = Number(str);
   if (!isNaN(num) && num >= 1 && num <= 12) {
     return { monthNo: num, month: months[num - 1] };
   }
-
-  // 3. Thai / English month name matching
-  if (str.includes('มก') || str.includes('jan')) return { monthNo: 1, month: 'JAN' };
-  if (str.includes('กุม') || str.includes('ก.พ') || str.includes('feb')) return { monthNo: 2, month: 'FEB' };
-  if (str.includes('มีน') || str.includes('มี.ค') || str.includes('mar')) return { monthNo: 3, month: 'MAR' };
-  if (str.includes('เมษ') || str.includes('เม.ย') || str.includes('apr')) return { monthNo: 4, month: 'APR' };
-  if (str.includes('พฤษ') || str.includes('พ.ค') || str.includes('may')) return { monthNo: 5, month: 'MAY' };
-  if (str.includes('มิถุ') || str.includes('มิ.ย') || str.includes('jun')) return { monthNo: 6, month: 'JUN' };
-  if (str.includes('กรก') || str.includes('ก.ค') || str.includes('jul')) return { monthNo: 7, month: 'JUL' };
-  if (str.includes('สิง') || str.includes('ส.ค') || str.includes('aug')) return { monthNo: 8, month: 'AUG' };
-  if (str.includes('กัน') || str.includes('ก.ย') || str.includes('sep')) return { monthNo: 9, month: 'SEP' };
-  if (str.includes('ตุล') || str.includes('ต.ค') || str.includes('oct')) return { monthNo: 10, month: 'OCT' };
-  if (str.includes('พฤศ') || str.includes('พ.ย') || str.includes('nov')) return { monthNo: 11, month: 'NOV' };
-  if (str.includes('ธัน') || str.includes('ธ.ค') || str.includes('dec')) return { monthNo: 12, month: 'DEC' };
 
   return { monthNo: 1, month: 'JAN' };
 }
@@ -578,14 +899,26 @@ export function getStrictDeduplicationKey(record: any): string {
 
   if (rawEventId !== undefined && rawEventId !== null) {
     const cleanId = String(rawEventId).trim();
-    if (cleanId.length > 0 && cleanId !== '-' && cleanId !== 'undefined' && cleanId !== 'null') {
+    if (
+      cleanId.length > 0 &&
+      cleanId !== '-' &&
+      cleanId !== 'undefined' &&
+      cleanId !== 'null' &&
+      !cleanId.startsWith('IVMS-') &&
+      !cleanId.startsWith('IMP-') &&
+      !cleanId.startsWith('PDF-')
+    ) {
       return `EVENT_ID_${cleanId.toUpperCase()}`;
     }
   }
 
   // 2. Fallback key if Event ID is missing
   const f = extractDeduplicationFields(record);
-  return `${f.year}_M${f.month}_D${f.day}_H${f.hour}_MIN${f.minute}_SEC${f.second}_PLT${f.plate}_EVT${f.event}`;
+  const drvKey = normalizeDriverName(record.driverName || record.driver || '').replace(/\s+/g, '');
+  const grpKey = normalizeContractGroup(record.contractGroup || '').replace(/[^A-Z0-9]/g, '');
+  const qtyKey = Number(record.totalAlarm || 1);
+
+  return `${f.year}_M${f.month}_D${f.day}_H${f.hour}_MIN${f.minute}_SEC${f.second}_PLT${f.plate}_DRV${drvKey}_GRP${grpKey}_EVT${f.event}_Q${qtyKey}`;
 }
 
 /**
@@ -748,38 +1081,134 @@ export function inferDriverNameForRecord(
 }
 
 /**
- * Runs a cross-referencing pass over an array of imported/parsed records to fill missing driver names ('-', 'นายสุนทร มีสุข', etc.).
+ * Runs a fast cross-referencing pass over an array of imported/parsed records to fill missing driver names ('-', 'นายสุนทร มีสุข', etc.).
+ * Optimized O(N) execution with pre-indexed HashMaps to prevent browser freezing/unresponsiveness.
  */
 export function inferMissingDriverNamesPass<T extends Record<string, any>>(
   records: T[],
   vehicleFleet: any[] = [],
   existingRecords: any[] = []
 ): T[] {
-  return records.map((r) => {
-    const currentName = r.driverName;
-    if (!isValidRealDriverName(currentName)) {
-      const plate = r.plate || r.vehiclePlate;
-      const inferred = inferDriverNameForRecord(
-        plate,
-        {
-          date: r.date || r.incidentDate || r.dateTime || r.importedAt,
-          month: r.month,
-          monthNo: r.monthNo,
-          year: r.year,
-          time: r.time,
-        },
-        records,
-        vehicleFleet,
-        existingRecords
-      );
+  if (!records || records.length === 0) return records;
 
-      if (inferred && inferred !== '-' && isValidRealDriverName(inferred)) {
-        return {
-          ...r,
-          driverName: inferred,
-        };
+  // Quick check if any record actually needs driver inference
+  let needsInference = false;
+  for (let i = 0; i < records.length; i++) {
+    if (!isValidRealDriverName(records[i]?.driverName)) {
+      needsInference = true;
+      break;
+    }
+  }
+  if (!needsInference) return records;
+
+  // Pre-indexed lookup HashMaps (O(N) initialization)
+  const sameDayMap = new Map<string, Map<string, number>>();
+  const sameMonthMap = new Map<string, Map<string, number>>();
+  const fleetMap = new Map<string, string>();
+  const fallbackPlateMap = new Map<string, string>();
+
+  // 1. Populate Vehicle Fleet Lookup Map
+  if (vehicleFleet && vehicleFleet.length > 0) {
+    for (let i = 0; i < vehicleFleet.length; i++) {
+      const f = vehicleFleet[i];
+      if (isValidRealDriverName(f?.driverName)) {
+        const p = String(f.plate || f.vehiclePlate || '').replace(/[\s\-\.\/]/g, '').toUpperCase();
+        if (p && !fleetMap.has(p)) {
+          fleetMap.set(p, String(f.driverName).trim());
+        }
       }
     }
+  }
+
+  // 2. Build candidate maps from combined record pool
+  const pool = existingRecords.length > 0 && existingRecords !== records ? [...records, ...existingRecords] : records;
+
+  for (let i = 0; i < pool.length; i++) {
+    const r = pool[i];
+    if (!r) continue;
+    const name = r.driverName;
+    if (!isValidRealDriverName(name)) continue;
+    const normName = String(name).trim();
+
+    const plate = String(r.plate || r.vehiclePlate || '').replace(/[\s\-\.\/]/g, '').toUpperCase();
+    if (!plate || plate === '-' || plate === 'ALL') continue;
+
+    if (!fallbackPlateMap.has(plate)) {
+      fallbackPlateMap.set(plate, normName);
+    }
+
+    // Same Day Map Key
+    const dateKey = getRecordNormalizedDateStr(r);
+    if (dateKey) {
+      const dayKey = `${plate}|${dateKey}`;
+      let daySubMap = sameDayMap.get(dayKey);
+      if (!daySubMap) {
+        daySubMap = new Map<string, number>();
+        sameDayMap.set(dayKey, daySubMap);
+      }
+      daySubMap.set(normName, (daySubMap.get(normName) || 0) + 1);
+    }
+
+    // Same Month Map Key
+    const mNo = r.monthNo;
+    const mStr = r.month ? String(r.month).toUpperCase() : '';
+    const yr = r.year || '';
+    if (mNo || mStr) {
+      const monthKey = `${plate}|${mNo || mStr}|${yr}`;
+      let monthSubMap = sameMonthMap.get(monthKey);
+      if (!monthSubMap) {
+        monthSubMap = new Map<string, number>();
+        sameMonthMap.set(monthKey, monthSubMap);
+      }
+      monthSubMap.set(normName, (monthSubMap.get(normName) || 0) + 1);
+    }
+  }
+
+  // Helper to pick top driver name from frequency map
+  const getTopDriverName = (subMap?: Map<string, number>): string | null => {
+    if (!subMap || subMap.size === 0) return null;
+    let topName: string | null = null;
+    let maxCount = -1;
+    for (const [drvName, count] of subMap.entries()) {
+      if (count > maxCount) {
+        maxCount = count;
+        topName = drvName;
+      }
+    }
+    return topName;
+  };
+
+  // 3. Fast O(1) per-item driver inference replacement
+  return records.map((r) => {
+    if (isValidRealDriverName(r.driverName)) return r;
+
+    const plate = String(r.plate || r.vehiclePlate || '').replace(/[\s\-\.\/]/g, '').toUpperCase();
+    if (!plate || plate === '-' || plate === 'ALL') return r;
+
+    // Level 1: Priority match on EXACT SAME DAY
+    const dateKey = getRecordNormalizedDateStr({ date: r.date || r.incidentDate || r.dateTime || r.importedAt });
+    if (dateKey) {
+      const dayDriver = getTopDriverName(sameDayMap.get(`${plate}|${dateKey}`));
+      if (dayDriver) return { ...r, driverName: dayDriver };
+    }
+
+    // Level 2: Match on SAME MONTH & YEAR
+    const mNo = r.monthNo;
+    const mStr = r.month ? String(r.month).toUpperCase() : '';
+    const yr = r.year || '';
+    if (mNo || mStr) {
+      const monthDriver = getTopDriverName(sameMonthMap.get(`${plate}|${mNo || mStr}|${yr}`));
+      if (monthDriver) return { ...r, driverName: monthDriver };
+    }
+
+    // Level 3: Check Vehicle Fleet Registry
+    const fleetDriver = fleetMap.get(plate);
+    if (fleetDriver) return { ...r, driverName: fleetDriver };
+
+    // Level 4: Fallback any candidate record for that plate
+    const fallbackDriver = fallbackPlateMap.get(plate);
+    if (fallbackDriver) return { ...r, driverName: fallbackDriver };
+
     return r;
   });
 }
@@ -881,26 +1310,49 @@ export function generateLocationHotspotsForAlarms(records: any[]): any[] {
     let lng = rec.lng;
     let locName = rec.locationName;
 
-    if (!lat || !lng || !locName) {
+    // Parse coordinates if locName contains "lat, lng" format e.g. "8.961963, 99.292508"
+    if ((lat === undefined || lng === undefined || lat === 0 || lng === 0) && locName) {
+      const coordMatch = String(locName).match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
+      if (coordMatch) {
+        lat = Number(coordMatch[1]);
+        lng = Number(coordMatch[2]);
+      }
+    }
+
+    // Ensure locName is populated with combined coordinates if missing but lat/lng are present
+    if (lat !== undefined && lng !== undefined && !isNaN(Number(lat)) && !isNaN(Number(lng)) && (Number(lat) !== 0 || Number(lng) !== 0)) {
+      lat = Number(lat);
+      lng = Number(lng);
+      if (!locName || locName === '-' || locName.trim() === '') {
+        locName = `${lat}, ${lng}`;
+      }
+    }
+
+    // Only fallback to simulated hotspot pool if coordinates are completely missing or zero
+    if (lat === undefined || lng === undefined || isNaN(Number(lat)) || isNaN(Number(lng)) || (Number(lat) === 0 && Number(lng) === 0)) {
       const matchingHotspots = SOUTHERN_ALARM_HOTSPOTS.filter(
         (h) => h.events.includes(rec.event) || h.contractGroups.includes(rec.contractGroup)
       );
       const pool = matchingHotspots.length > 0 ? matchingHotspots : SOUTHERN_ALARM_HOTSPOTS;
 
       let hash = 0;
-      const strKey = `${rec.plate}_${rec.event}_${rec.contractGroup}`;
+      // Include locationName or id/idx so distinct imported entries get distinct fallback hotspot coordinates
+      const strKey = `${rec.plate}_${rec.event}_${locName || rec.id || idx}_${rec.contractGroup}`;
       for (let i = 0; i < strKey.length; i++) {
         hash = (hash << 5) - hash + strKey.charCodeAt(i);
         hash |= 0;
       }
       const chosen = pool[Math.abs(hash) % pool.length];
 
-      lat = lat || chosen.lat;
-      lng = lng || chosen.lng;
+      lat = chosen.lat;
+      lng = chosen.lng;
       locName = locName || chosen.locationName;
     }
 
-    const key = `${rec.plate}_${rec.event}_${Number(lat).toFixed(4)}_${Number(lng).toFixed(4)}`;
+    // Key by Plate + Event + Coordinates + Location Name
+    // Identical locations aggregate count; distinct locations stay separate
+    const cleanLoc = (locName || '').trim().toLowerCase();
+    const key = `${rec.plate}_${rec.event}_${Number(lat).toFixed(4)}_${Number(lng).toFixed(4)}_${cleanLoc}`;
 
     if (hotspotMap.has(key)) {
       const existing = hotspotMap.get(key)!;
