@@ -191,6 +191,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       { alarmType: 'Attention off road', event: 'Attention off road - notifiable distracted driving' },
       { alarmType: 'Attention off road', event: 'Attention off road - notifiable eye closure' },
 
+      // FATIGUE ไม่พร้อมใช้งาน
+      { alarmType: 'FATIGUE ไม่พร้อมใช้งาน', event: 'FATIGUE ไม่พร้อมใช้งาน' },
+
       // Field of view exception (6)
       { alarmType: 'Field of view exception', event: 'Field of view exception - camera misaligned' },
       { alarmType: 'Field of view exception', event: 'Field of view exception - camera out of focus' },
@@ -358,9 +361,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const checkingAlarmsCount = useMemo(() => {
     return filteredIvms
-      .filter((i) => i.alarmType === typeKey2 || (systemName === 'FATIGUE' && i.alarmType === 'Checking alarm'))
+      .filter((i) => {
+        if (systemName === 'FATIGUE') {
+          return (i.alarmType === 'Attention off road' || i.alarmType === 'Checking alarm') && i.event !== 'FATIGUE ไม่พร้อมใช้งาน' && i.alarmType !== 'FATIGUE ไม่พร้อมใช้งาน';
+        }
+        return i.alarmType === typeKey2 || i.alarmType === 'Checking alarm';
+      })
       .reduce((sum, i) => sum + i.totalAlarm, 0);
   }, [filteredIvms, typeKey2, systemName]);
+
+  const fatigueNotReadyAlarmsCount = useMemo(() => {
+    return filteredIvms
+      .filter((i) => i.alarmType === 'FATIGUE ไม่พร้อมใช้งาน' || i.event === 'FATIGUE ไม่พร้อมใช้งาน')
+      .reduce((sum, i) => sum + i.totalAlarm, 0);
+  }, [filteredIvms]);
 
   const safetyAlarmsCount = useMemo(() => {
     return filteredIvms
@@ -375,7 +389,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   ];
 
   // Alarm Type Pie Data
-  const alarmTypePieData = [
+  const alarmTypePieData = systemName === 'FATIGUE' ? [
+    { name: typeKey1, value: abnormalAlarmsCount, color: '#10b981' },
+    { name: typeKey2, value: checkingAlarmsCount, color: '#f59e0b' },
+    { name: 'FATIGUE ไม่พร้อมใช้งาน', value: fatigueNotReadyAlarmsCount, color: '#8b5cf6' },
+    { name: typeKey3, value: safetyAlarmsCount, color: '#f43f5e' },
+  ] : [
     { name: typeKey1, value: abnormalAlarmsCount, color: '#f43f5e' },
     { name: typeKey2, value: checkingAlarmsCount, color: '#f59e0b' },
     { name: typeKey3, value: safetyAlarmsCount, color: '#10b981' },
@@ -390,7 +409,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         .filter((i) => i.alarmType === typeKey1 || (systemName === 'FATIGUE' && i.alarmType === 'Abnormal alarm'))
         .reduce((sum, i) => sum + i.totalAlarm, 0);
       const val2 = monthItems
-        .filter((i) => i.alarmType === typeKey2 || (systemName === 'FATIGUE' && i.alarmType === 'Checking alarm'))
+        .filter((i) => {
+          if (systemName === 'FATIGUE') {
+            return (i.alarmType === 'Attention off road' || i.alarmType === 'Checking alarm') && i.event !== 'FATIGUE ไม่พร้อมใช้งาน' && i.alarmType !== 'FATIGUE ไม่พร้อมใช้งาน';
+          }
+          return i.alarmType === typeKey2 || i.alarmType === 'Checking alarm';
+        })
+        .reduce((sum, i) => sum + i.totalAlarm, 0);
+      const val4 = monthItems
+        .filter((i) => i.alarmType === 'FATIGUE ไม่พร้อมใช้งาน' || i.event === 'FATIGUE ไม่พร้อมใช้งาน')
         .reduce((sum, i) => sum + i.totalAlarm, 0);
       const val3 = monthItems
         .filter((i) => i.alarmType === typeKey3 || (systemName === 'FATIGUE' && i.alarmType === 'Safety alarm'))
@@ -400,44 +427,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         month: m,
         [typeKey1]: val1,
         [typeKey2]: val2,
+        'FATIGUE ไม่พร้อมใช้งาน': val4,
         [typeKey3]: val3,
-        Total: val1 + val2 + val3,
+        Total: val1 + val2 + val3 + val4,
       };
     });
   }, [filteredIvms, typeKey1, typeKey2, typeKey3, systemName]);
 
-  // Chart 2: Grouped Bar Chart comparing Contract Groups (COD-CLEAN/FUEL-SOUTH, STO/COD-AVIA-SOUTH, Total) across 3 selected months sorted chronologically
-  const MONTH_ORDER_MAP: Record<string, number> = {
-    JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6,
-    JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12
+  // Chart 2: Grouped Bar Chart comparing Contract Groups (COD-CLEAN/FUEL-SOUTH, STO/COD-AVIA-SOUTH, Total) across 3 selected months
+  const formatMonthKey = (mCode: string, year: number) => {
+    const shortM = mCode.charAt(0).toUpperCase() + mCode.slice(1).toLowerCase();
+    const beYear = String((year || 2026) + 543).slice(-2);
+    return `${shortM}-${beYear}`;
   };
 
-  const sortedMonths = useMemo(() => {
-    const list = [groupMonth1, groupMonth2, groupMonth3];
-    return [...list].sort((a, b) => (MONTH_ORDER_MAP[a] || 0) - (MONTH_ORDER_MAP[b] || 0));
-  }, [groupMonth1, groupMonth2, groupMonth3]);
-
-  const sM1 = sortedMonths[0];
-  const sM2 = sortedMonths[1];
-  const sM3 = sortedMonths[2];
-
-  const month1Key = useMemo(() => {
-    const shortM = sM1.charAt(0).toUpperCase() + sM1.slice(1).toLowerCase();
-    const beYear = String((groupYear || 2026) + 543).slice(-2);
-    return `${shortM}-${beYear}`;
-  }, [sM1, groupYear]);
-
+  const month1Key = useMemo(() => formatMonthKey(groupMonth1, groupYear), [groupMonth1, groupYear]);
   const month2Key = useMemo(() => {
-    const shortM = sM2.charAt(0).toUpperCase() + sM2.slice(1).toLowerCase();
-    const beYear = String((groupYear || 2026) + 543).slice(-2);
-    return `${shortM}-${beYear}`;
-  }, [sM2, groupYear]);
-
+    let key = formatMonthKey(groupMonth2, groupYear);
+    if (key === month1Key) key += ' ';
+    return key;
+  }, [groupMonth2, groupYear, month1Key]);
   const month3Key = useMemo(() => {
-    const shortM = sM3.charAt(0).toUpperCase() + sM3.slice(1).toLowerCase();
-    const beYear = String((groupYear || 2026) + 543).slice(-2);
-    return `${shortM}-${beYear}`;
-  }, [sM3, groupYear]);
+    let key = formatMonthKey(groupMonth3, groupYear);
+    if (key === month1Key || key === month2Key) key += '  ';
+    return key;
+  }, [groupMonth3, groupYear, month1Key, month2Key]);
 
   const groupComparisonData = useMemo(() => {
     const getSum = (mCode: string, gName: string) => {
@@ -455,11 +469,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     return categories.map((cat) => ({
       groupName: cat,
-      [month1Key]: getSum(sM1, cat),
-      [month2Key]: getSum(sM2, cat),
-      [month3Key]: getSum(sM3, cat),
+      [month1Key]: getSum(groupMonth1, cat),
+      [month2Key]: getSum(groupMonth2, cat),
+      [month3Key]: getSum(groupMonth3, cat),
     }));
-  }, [allIvmsData, sM1, sM2, sM3, groupYear, month1Key, month2Key, month3Key]);
+  }, [allIvmsData, groupMonth1, groupMonth2, groupMonth3, groupYear, month1Key, month2Key, month3Key]);
 
   // Chart 3: Top BAD Alarm Event Horizontal Ranking
   const topEventsData = useMemo(() => {
@@ -831,6 +845,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <option value="Fatigue">Fatigue (อาการง่วงนอน/เหนื่อยล้า)</option>
                   <option value="Attention off road">Attention off road (เสียสมาธิ/ไม่มองทาง)</option>
                   <option value="Field of view exception">Field of view exception (กล้องเบี่ยงเบน/บดบัง)</option>
+                  <option value="FATIGUE ไม่พร้อมใช้งาน">FATIGUE ไม่พร้อมใช้งาน</option>
                 </>
               ) : (
                 <>
@@ -1006,7 +1021,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   ภาพรวมสถิติการเกิด Alarm ระบบ {systemName || 'IVMS'} ประจำปี {filterYear}
                 </h2>
                 <p className="text-xs text-slate-600 font-medium">
-                  กราฟแท่งแสดงจำนวนการเกิด Alarm สะสมรายเดือน แยกตามประเภท {typeKey1}, {typeKey2} และ {typeKey3}
+                  กราฟแท่งแสดงจำนวนการเกิด Alarm สะสมรายเดือน แยกตามประเภท {typeKey1}, {typeKey2}{systemName === 'FATIGUE' ? ', FATIGUE ไม่พร้อมใช้งาน' : ''} และ {typeKey3}
                 </p>
               </div>
               <div className="flex items-center space-x-2 text-[10px] font-bold">
@@ -1016,6 +1031,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span className="flex items-center text-amber-700">
                   <span className="w-2.5 h-2.5 rounded bg-amber-500 mr-1"></span> {typeKey2}
                 </span>
+                {systemName === 'FATIGUE' && (
+                  <span className="flex items-center text-purple-700">
+                    <span className="w-2.5 h-2.5 rounded bg-purple-500 mr-1"></span> FATIGUE ไม่พร้อมใช้งาน
+                  </span>
+                )}
                 <span className="flex items-center text-emerald-700">
                   <span className="w-2.5 h-2.5 rounded bg-emerald-500 mr-1"></span> {typeKey3}
                 </span>
@@ -1051,6 +1071,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       formatter={(val: any) => (val && Number(val) > 0 ? Number(val).toLocaleString() : '')}
                     />
                   </Bar>
+                  {systemName === 'FATIGUE' && (
+                    <Bar dataKey="FATIGUE ไม่พร้อมใช้งาน" stackId="a" fill="#8b5cf6" radius={[0, 0, 0, 0]}>
+                      <LabelList
+                        dataKey="FATIGUE ไม่พร้อมใช้งาน"
+                        position="center"
+                        fill="#ffffff"
+                        fontSize={11}
+                        fontWeight={700}
+                        formatter={(val: any) => (val && Number(val) > 0 ? Number(val).toLocaleString() : '')}
+                      />
+                    </Bar>
+                  )}
                   <Bar dataKey={typeKey3} stackId="a" fill="#10b981" radius={[4, 4, 0, 0]}>
                     <LabelList
                       dataKey={typeKey3}

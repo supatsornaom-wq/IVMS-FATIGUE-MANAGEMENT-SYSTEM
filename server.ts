@@ -391,8 +391,22 @@ async function startServer() {
       return res.json({ success: true, records: parsedRecords });
     } catch (err: any) {
       console.error("Parse Document Error:", err);
+      let errorMsg = err.message || "Failed to parse document with Gemini API";
+      if (
+        errorMsg.includes('429') ||
+        errorMsg.includes('RESOURCE_EXHAUSTED') ||
+        errorMsg.includes('Quota exceeded') ||
+        errorMsg.includes('quota') ||
+        errorMsg.includes('rate-limits') ||
+        errorMsg.includes('generativelanguage') ||
+        errorMsg.includes('generate_content_free_tier_requests')
+      ) {
+        errorMsg = "โควตาการใช้งาน Gemini AI ฟรีประจำวันเต็มแล้ว (Quota Exceeded) กรุณาใช้อัปโหลดไฟล์ Excel / CSV Direct หรือลองใหม่อีกครั้งในภายหลัง";
+      } else if (errorMsg.trim().startsWith('{') && (errorMsg.includes('error') || errorMsg.includes('code'))) {
+        errorMsg = "โควตาการใช้งาน Gemini AI ฟรีประจำวันเต็มแล้ว (Quota Exceeded) กรุณาใช้อัปโหลดไฟล์ Excel / CSV Direct หรือลองใหม่อีกครั้งในภายหลัง";
+      }
       return res.status(500).json({
-        error: err.message || "Failed to parse document with Gemini API",
+        error: errorMsg,
       });
     }
   });

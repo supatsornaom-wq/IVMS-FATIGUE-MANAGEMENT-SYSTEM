@@ -11,6 +11,7 @@ import {
   normalizeMonthNameAndNo,
   normalizeYearValue,
   inferMissingDriverNamesPass,
+  sanitizeErrorMessage,
 } from '../utils/alarmUtils';
 import { parseDocumentUnified } from '../utils/documentParser';
 import {
@@ -38,12 +39,15 @@ import {
   Clock,
   Calendar,
   Sparkles,
+  Power,
   CopyX,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  History,
 } from 'lucide-react';
+import { ImportLogsModal } from './ImportLogsModal';
 import * as XLSX from 'xlsx';
 import { IvmsAlarmRecord } from '../types';
 import { RAW_IVMS_DATA } from '../data/ivmsData';
@@ -112,8 +116,10 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
   const [importMode, setImportMode] = useState<'append' | 'replace'>('append');
   const [isClearAllModalOpen, setIsClearAllModalOpen] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
+  const [isImportLogsOpen, setIsImportLogsOpen] = useState(false);
 
   const handleClearAllData = () => {
+    const deletedCount = dataList.length;
     setDataList([]);
     handleUpdateDataList([]);
     if (systemName === 'FATIGUE') {
@@ -123,6 +129,15 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
     }
     setSelectedIds([]);
     setIsClearAllModalOpen(false);
+
+    SHEStorage.addImportLog({
+      systemName: systemName as any,
+      moduleName: systemName === 'FATIGUE' ? 'บันทึกสถิติ Alarm FATIGUE (รีเซ็ต/ล้างข้อมูล)' : 'บันทึกสถิติ Alarm IVMS (รีเซ็ต/ล้างข้อมูล)',
+      fileName: 'รีเซ็ตข้อมูลทั้งหมด',
+      recordCount: deletedCount,
+      status: 'SYSTEM',
+      details: `รีเซ็ต/ล้างข้อมูลสถิติ Alarm ทั้งหมด (ลบไป ${deletedCount} รายการ)`,
+    });
   };
 
   // Key generator to check duplicate record equivalence (Year, Month, Day, Hour, Minute, Second, Plate, Event)
@@ -235,7 +250,7 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
   // Unique list of options for filters
   const contractGroups = ['ALL', 'COD-CLEAN/FUEL-SOUTH', 'STO/COD-AVIA-SOUTH'];
   const alarmTypes = systemName === 'FATIGUE'
-    ? ['ALL', 'Fatigue', 'Attention off road', 'Field of view exception']
+    ? ['ALL', 'Fatigue', 'Attention off road', 'Field of view exception', 'FATIGUE ไม่พร้อมใช้งาน']
     : ['ALL', 'Abnormal alarm', 'Checking alarm', 'Safety alarm'];
   const months = ['ALL', 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
   const availableYears = useMemo(() => {
@@ -312,7 +327,7 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
       setIsImportModalOpen(true);
     } catch (err: any) {
       console.error('File Upload Error:', err);
-      setParseError(err.message || 'เกิดข้อผิดพลาดในการอ่านไฟล์');
+      setParseError(sanitizeErrorMessage(err));
     } finally {
       setIsParsing(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -368,7 +383,17 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
       const matchYear = selectedYear === 'ALL' || String(item.year) === selectedYear;
       const matchMonth = selectedMonth === 'ALL' || item.month === selectedMonth;
       const matchContract = selectedContractGroup === 'ALL' || item.contractGroup === selectedContractGroup;
-      const matchType = selectedAlarmType === 'ALL' || item.alarmType === selectedAlarmType;
+      const isNotReady = item.alarmType === 'FATIGUE ไม่พร้อมใช้งาน' || item.event === 'FATIGUE ไม่พร้อมใช้งาน';
+      let matchType = selectedAlarmType === 'ALL';
+      if (!matchType) {
+        if (selectedAlarmType === 'FATIGUE ไม่พร้อมใช้งาน') {
+          matchType = isNotReady;
+        } else if (selectedAlarmType === 'Attention off road') {
+          matchType = !isNotReady && (item.alarmType === 'Attention off road' || item.alarmType === 'Checking alarm');
+        } else {
+          matchType = item.alarmType === selectedAlarmType;
+        }
+      }
 
       return matchSearch && matchYear && matchMonth && matchContract && matchType;
     });
@@ -457,10 +482,22 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
     return filteredData
       .filter((item) => {
         const t = item.alarmType || getAlarmTypeForEvent(item.event, systemName);
-        return t === type2 || (systemName === 'FATIGUE' && (t === 'Attention off road' || t === 'Checking alarm'));
+        if (systemName === 'FATIGUE') {
+          return (t === 'Attention off road' || t === 'Checking alarm') && item.event !== 'FATIGUE ไม่พร้อมใช้งาน' && t !== 'FATIGUE ไม่พร้อมใช้งาน';
+        }
+        return t === type2 || t === 'Checking alarm';
       })
       .reduce((sum, item) => sum + (item.totalAlarm || 0), 0);
   }, [filteredData, type2, systemName]);
+
+  const fatigueNotReadyCount = useMemo(() => {
+    return filteredData
+      .filter((item) => {
+        const t = item.alarmType || getAlarmTypeForEvent(item.event, systemName);
+        return t === 'FATIGUE ไม่พร้อมใช้งาน' || item.event === 'FATIGUE ไม่พร้อมใช้งาน';
+      })
+      .reduce((sum, item) => sum + (item.totalAlarm || 0), 0);
+  }, [filteredData, systemName]);
 
   const safetyCount = useMemo(() => {
     return filteredData
@@ -491,10 +528,20 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
 
   const handleExecuteBulkDelete = () => {
     if (selectedIds.length === 0) return;
+    const deletedCount = selectedIds.length;
     const newList = dataList.filter((item) => !selectedIds.includes(item.id));
     handleUpdateDataList(newList);
     setSelectedIds([]);
     setIsBulkDeleteModalOpen(false);
+
+    SHEStorage.addImportLog({
+      systemName: systemName as any,
+      moduleName: systemName === 'FATIGUE' ? 'บันทึกสถิติ Alarm FATIGUE (ลบข้อมูลแบบกลุ่ม)' : 'บันทึกสถิติ Alarm IVMS (ลบข้อมูลแบบกลุ่ม)',
+      fileName: 'ลบข้อมูลแบบกลุ่ม',
+      recordCount: deletedCount,
+      status: 'WARNING',
+      details: `ลบข้อมูลจำนวน ${deletedCount} รายการ`,
+    });
   };
 
   // Form submit
@@ -521,6 +568,16 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
       const newList = dataList.map((d) => (d.id === editingRecord.id ? updatedItem : d));
       handleUpdateDataList(newList);
       if (onUpdateRecord) onUpdateRecord(updatedItem);
+
+      SHEStorage.addImportLog({
+        systemName: systemName as any,
+        moduleName: systemName === 'FATIGUE' ? 'บันทึกสถิติ Alarm FATIGUE (แก้ไขข้อมูล)' : 'บันทึกสถิติ Alarm IVMS (แก้ไขข้อมูล)',
+        fileName: 'แก้ไขข้อมูลด้วยตนเอง',
+        recordCount: 1,
+        updatedCount: 1,
+        status: 'SUCCESS',
+        details: `แก้ไขรายการ: ${editingRecord.event} -> ${updatedItem.event} (${updatedItem.contractGroup}), จำนวน ${updatedItem.totalAlarm} ครั้ง`,
+      });
     } else {
       const newItem: IvmsAlarmRecord = {
         id: `IVMS-${Date.now()}`,
@@ -536,6 +593,16 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
       const newList = [newItem, ...dataList];
       handleUpdateDataList(newList);
       if (onAddRecord) onAddRecord(newItem);
+
+      SHEStorage.addImportLog({
+        systemName: systemName as any,
+        moduleName: systemName === 'FATIGUE' ? 'บันทึกสถิติ Alarm FATIGUE (เพิ่มข้อมูล)' : 'บันทึกสถิติ Alarm IVMS (เพิ่มข้อมูล)',
+        fileName: 'เพิ่มข้อมูลด้วยตนเอง',
+        recordCount: 1,
+        addedCount: 1,
+        status: 'SUCCESS',
+        details: `เพิ่มรายการใหม่: ${newItem.event} (${newItem.contractGroup}), จำนวน ${newItem.totalAlarm} ครั้ง`,
+      });
     }
 
     setIsAddModalOpen(false);
@@ -544,10 +611,20 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
 
   const confirmDeleteRecord = () => {
     if (deletingRecordId) {
+      const targetRec = dataList.find((d) => d.id === deletingRecordId);
       const newList = dataList.filter((d) => d.id !== deletingRecordId);
       handleUpdateDataList(newList);
       if (onDeleteRecord) onDeleteRecord(deletingRecordId);
       setDeletingRecordId(null);
+
+      SHEStorage.addImportLog({
+        systemName: systemName as any,
+        moduleName: systemName === 'FATIGUE' ? 'บันทึกสถิติ Alarm FATIGUE (ลบข้อมูล)' : 'บันทึกสถิติ Alarm IVMS (ลบข้อมูล)',
+        fileName: 'ลบข้อมูลด้วยตนเอง',
+        recordCount: 1,
+        status: 'WARNING',
+        details: `ลบรายการ: ${targetRec ? `${targetRec.event} (${targetRec.contractGroup})` : deletingRecordId}`,
+      });
     }
   };
 
@@ -584,7 +661,7 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
             บันทึกสถิติการเกิด Alarm ระบบ {systemName} ({systemName} Alarm Raw Data & Logs)
           </h1>
           <p className="text-xs text-slate-300 font-medium mt-1.5">
-            ข้อมูลจากระบบติดตามพฤติกรรมการขับขี่ {systemName} (COD-CLEAN/FUEL-SOUTH + STO-COD/AVIA-SOUTH) ประจำปี 2569 (ข้อมูลสะสม 1 มกราคม 2569 - 15 กรกฎาคม 2569)
+            ข้อมูลจากระบบติดตามพฤติกรรมการขับขี่ {systemName} (COD-CLEAN/FUEL-SOUTH + STO-COD/AVIA-SOUTH) ประจำปี 2569
           </p>
         </div>
 
@@ -608,6 +685,15 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
                 ? 'แนบไฟล์ PDF/Excel Fatigue event นำเข้าข้อมูล'
                 : 'แนบไฟล์ PDF/Excel Truck summary นำเข้าข้อมูล'}
             </span>
+          </button>
+
+          <button
+            onClick={() => setIsImportLogsOpen(true)}
+            className="inline-flex items-center space-x-1.5 px-3 py-2 bg-amber-950/80 text-amber-200 border border-amber-700/80 rounded-lg hover:bg-amber-900 text-xs font-bold cursor-pointer transition-all shadow-sm"
+            title="ดูประวัติการนำเข้าไฟล์ข้อมูลและการสแกนสถิติย้อนหลัง"
+          >
+            <History className="w-4 h-4 text-amber-400" />
+            <span>ประวัติการนำเข้า</span>
           </button>
 
           <button
@@ -723,7 +809,7 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
         <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 text-rose-800 text-xs flex items-center justify-between font-medium">
           <div className="flex items-center space-x-2">
             <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
-            <span>{parseError}</span>
+            <span>{sanitizeErrorMessage(parseError)}</span>
           </div>
           <button
             onClick={() => setParseError(null)}
@@ -735,7 +821,7 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
       )}
 
       {/* KPI Cards summary */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${systemName === 'FATIGUE' ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-4`}>
         {/* All Alarms - Blue tone */}
         <div className="bg-gradient-to-br from-sky-50 via-sky-100/60 to-blue-50 border border-sky-300 rounded-xl p-4 flex items-center justify-between shadow-sm hover:shadow transition-shadow">
           <div>
@@ -779,6 +865,22 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
             <Info className="w-5 h-5" />
           </div>
         </div>
+
+        {/* FATIGUE ไม่พร้อมใช้งาน - Card if FATIGUE system */}
+        {systemName === 'FATIGUE' && (
+          <div className="bg-gradient-to-br from-purple-50 via-purple-100/60 to-indigo-50 border border-purple-300 rounded-xl p-4 flex items-center justify-between shadow-sm hover:shadow transition-shadow">
+            <div>
+              <p className="text-xs text-purple-950 font-bold">FATIGUE ไม่พร้อมใช้งาน</p>
+              <h2 className="text-2xl font-black text-purple-700 mt-1 font-mono">{fatigueNotReadyCount.toLocaleString()}</h2>
+              <p className="text-[10px] text-purple-800 font-bold mt-0.5">
+                {totalAlarmsInView > 0 ? Math.round((fatigueNotReadyCount / totalAlarmsInView) * 100) : 0}% ของทั้งหมด
+              </p>
+            </div>
+            <div className="w-10 h-10 rounded-lg bg-purple-600 text-white border border-purple-700 flex items-center justify-center shadow-xs">
+              <Power className="w-5 h-5" />
+            </div>
+          </div>
+        )}
 
         {/* Safety Alarm / Field of view exception - Emerald/Green tone */}
         <div className="bg-gradient-to-br from-emerald-50 via-emerald-100/60 to-green-50 border border-emerald-300 rounded-xl p-4 flex items-center justify-between shadow-sm hover:shadow transition-shadow">
@@ -1165,6 +1267,7 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
                       <option value="Fatigue">Fatigue (อาการง่วงนอน/เหนื่อยล้า)</option>
                       <option value="Attention off road">Attention off road (เสียสมาธิ/ไม่มองทาง)</option>
                       <option value="Field of view exception">Field of view exception (กล้องเบี่ยงเบน/บดบัง)</option>
+                      <option value="FATIGUE ไม่พร้อมใช้งาน">FATIGUE ไม่พร้อมใช้งาน</option>
                     </>
                   ) : (
                     <>
@@ -1224,6 +1327,13 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
                           className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-[11px] font-bold rounded-lg cursor-pointer transition-colors"
                         >
                           + Attention off road - distracted driving
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFormData({ ...formData, event: 'FATIGUE ไม่พร้อมใช้งาน', alarmType: 'FATIGUE ไม่พร้อมใช้งาน' })}
+                          className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 text-[11px] font-bold rounded-lg cursor-pointer transition-colors"
+                        >
+                          + FATIGUE ไม่พร้อมใช้งาน
                         </button>
                         <button
                           type="button"
@@ -1823,6 +1933,13 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Import Logs Modal */}
+      <ImportLogsModal
+        isOpen={isImportLogsOpen}
+        onClose={() => setIsImportLogsOpen(false)}
+        currentSystemName={systemName}
+      />
     </div>
   );
 };

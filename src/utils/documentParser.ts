@@ -17,6 +17,7 @@ import {
   FATIGUE_ALARM_EVENTS,
   ATTENTION_OFF_ROAD_EVENTS,
   FIELD_OF_VIEW_EXCEPTION_EVENTS,
+  sanitizeErrorMessage,
 } from './alarmUtils';
 
 // Set up PDF.js worker
@@ -852,16 +853,16 @@ export async function parseDocumentUnified(
         }
 
         if (!res.ok || !data.success) {
-          throw new Error(data.error || 'ไม่สามารถวิเคราะห์ไฟล์ด้วย Gemini AI ได้');
+          throw new Error(sanitizeErrorMessage(data.error || 'ไม่สามารถวิเคราะห์ไฟล์ด้วย Gemini AI ได้'));
         }
 
         const rawRecords = data.records || [];
         resolve(postProcessParsedRecords(rawRecords, systemName));
       } catch (err: any) {
-        reject(err);
+        reject(new Error(sanitizeErrorMessage(err)));
       }
     };
-    reader.onerror = (e) => reject(e);
+    reader.onerror = (e) => reject(new Error('เกิดข้อผิดพลาดในการอ่านไฟล์เอกสาร'));
     reader.readAsDataURL(file);
   });
 }

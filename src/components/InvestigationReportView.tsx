@@ -1581,6 +1581,7 @@ export const InvestigationReportView: React.FC<InvestigationReportViewProps> = (
                         <option value="Fatigue">Fatigue (อาการง่วงนอน/เหนื่อยล้า)</option>
                         <option value="Attention off road">Attention off road (เสียสมาธิ/ไม่มองทาง)</option>
                         <option value="Field of view exception">Field of view exception (กล้องเบี่ยงเบน/บดบัง)</option>
+                        <option value="FATIGUE ไม่พร้อมใช้งาน">FATIGUE ไม่พร้อมใช้งาน</option>
                       </>
                     ) : (
                       <>

@@ -32,7 +32,7 @@ import { VehicleFleetItem, IvmsAlarmRecord, TruckAlarmRecord } from '../types';
 import { INITIAL_VEHICLE_FLEET } from '../data/ivmsData';
 import { exportToExcel } from '../utils/excelExporter';
 import { SHEStorage } from '../utils/storage';
-import { normalizePlateValue, normalizeContractGroup } from '../utils/alarmUtils';
+import { normalizePlateValue, normalizeContractGroup, sanitizeErrorMessage } from '../utils/alarmUtils';
 import { parseDocumentUnified } from '../utils/documentParser';
 
 interface VehicleFleetViewProps {
@@ -60,8 +60,8 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [filterContract, setFilterContract] = useState('ALL');
 
-  // Control Data Linking (Default = false as requested: "ยกเลิกการลิ้งค์ข้อมูลอัติโนมัติ ให้มีปุ่มกด ก่อนจะลิ้งค์ข้อมูล")
-  const [isLiveLinked, setIsLiveLinked] = useState<boolean>(false);
+  // Control Data Linking (Default = true to auto-update when Topic 1 changes)
+  const [isLiveLinked, setIsLiveLinked] = useState<boolean>(true);
 
   // Undo / History Stack & Toast Notifications
   const [historyStack, setHistoryStack] = useState<VehicleFleetItem[][]>([]);
@@ -143,7 +143,7 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
       setIsImportModalOpen(true);
     } catch (err: any) {
       console.error('Fleet file upload error:', err);
-      setParseError(err.message || 'เกิดข้อผิดพลาดในการอ่านไฟล์');
+      setParseError(sanitizeErrorMessage(err));
     } finally {
       setIsParsing(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -232,10 +232,20 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
 
   // Clear All Vehicles Data
   const handleClearAllData = () => {
+    const deletedCount = fleetList.length;
     pushToHistory();
     updateFleet([], `ล้างข้อมูลรายการยานพาหนะ ${systemName} ทั้งหมดเรียบร้อยแล้ว`);
     setSelectedPlates([]);
     setIsClearAllModalOpen(false);
+
+    SHEStorage.addImportLog({
+      systemName: 'FLEET',
+      moduleName: `ข้อมูลยานพาหนะ ${systemName} (รีเซ็ต/ล้างข้อมูล)`,
+      fileName: 'รีเซ็ตข้อมูลทั้งหมด',
+      recordCount: deletedCount,
+      status: 'SYSTEM',
+      details: `รีเซ็ต/ล้างข้อมูลกองยานพาหนะทั้งหมด (ลบไป ${deletedCount} คัน)`,
+    });
   };
 
   const handleOpenAddModal = () => {
@@ -274,6 +284,16 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
         item.plate === editingVehicle.plate ? { ...formData } : item
       );
       updateFleet(updatedList, `บันทึกการแก้ไขรถทะเบียน ${formData.plate} เรียบร้อยแล้ว`);
+
+      SHEStorage.addImportLog({
+        systemName: 'FLEET',
+        moduleName: `ข้อมูลยานพาหนะ ${systemName} (แก้ไขข้อมูล)`,
+        fileName: 'แก้ไขข้อมูลด้วยตนเอง',
+        recordCount: 1,
+        updatedCount: 1,
+        status: 'SUCCESS',
+        details: `แก้ไขข้อมูลรถทะเบียน: ${formData.plate} (${formData.driverName || 'ไม่ระบุ พขร.'})`,
+      });
     } else {
       // Add new - check duplicate plate
       const exists = fleetList.some((item) => item.plate.trim() === formData.plate.trim());
@@ -283,6 +303,16 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
       }
       updatedList = [formData, ...fleetList];
       updateFleet(updatedList, `เพิ่มรถทะเบียน ${formData.plate} เข้าสู่ระบบเรียบร้อยแล้ว`);
+
+      SHEStorage.addImportLog({
+        systemName: 'FLEET',
+        moduleName: `ข้อมูลยานพาหนะ ${systemName} (เพิ่มข้อมูล)`,
+        fileName: 'เพิ่มข้อมูลด้วยตนเอง',
+        recordCount: 1,
+        addedCount: 1,
+        status: 'SUCCESS',
+        details: `เพิ่มยานพาหนะใหม่ทะเบียน: ${formData.plate} (${formData.type})`,
+      });
     }
 
     setIsModalOpen(false);
@@ -295,6 +325,15 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
     updateFleet(updatedList, `ลบข้อมูลรถทะเบียน ${plate} ออกจากระบบเรียบร้อยแล้ว`);
     setSelectedPlates((prev) => prev.filter((p) => p !== plate));
     setDeletingPlate(null);
+
+    SHEStorage.addImportLog({
+      systemName: 'FLEET',
+      moduleName: `ข้อมูลยานพาหนะ ${systemName} (ลบข้อมูล)`,
+      fileName: 'ลบข้อมูลด้วยตนเอง',
+      recordCount: 1,
+      status: 'WARNING',
+      details: `ลบข้อมูลรถทะเบียน: ${plate}`,
+    });
   };
 
   // Deletion logic (Bulk)
@@ -303,18 +342,27 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
     pushToHistory();
     const count = selectedPlates.length;
     const updatedList = fleetList.filter((item) => !selectedPlates.includes(item.plate));
-    updateFleet(updatedList, `ลบข้อมูลยานพาหนะจำนวน ${count} รายการ ออกจากระบบเรียบร้อยแล้ว`);
+    updateFleet(updatedList, `ลบข้อมูลรถจำนวน ${count} คัน ออกจากระบบเรียบร้อยแล้ว`);
     setSelectedPlates([]);
     setIsBulkDeleteModalOpen(false);
+
+    SHEStorage.addImportLog({
+      systemName: 'FLEET',
+      moduleName: `ข้อมูลยานพาหนะ ${systemName} (ลบข้อมูลแบบกลุ่ม)`,
+      fileName: 'ลบข้อมูลแบบกลุ่ม',
+      recordCount: count,
+      status: 'WARNING',
+      details: `ลบข้อมูลยานพาหนะจำนวน ${count} คัน`,
+    });
   };
 
   // Map truck alarms per plate from BOTH truckAlarms prop (Topic 3) AND ivmsData prop (Topic 1)
   const liveAlarmsByPlateMap = useMemo(() => {
     const map: { [plateKey: string]: number } = {};
 
-    // 1. Process truckAlarms (Topic 3 - per-truck detailed records)
-    if (truckAlarms && truckAlarms.length > 0) {
-      truckAlarms.forEach((item) => {
+    // 1. Process ivmsData (Topic 1) for records that have plate specified
+    if (ivmsData && ivmsData.length > 0) {
+      ivmsData.forEach((item) => {
         if (item.plate) {
           const key = normalizePlateValue(item.plate);
           if (key && key !== 'ALL') {
@@ -324,15 +372,14 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
       });
     }
 
-    // 2. Process ivmsData (Topic 1) for records that have plate specified
-    if (ivmsData && ivmsData.length > 0) {
-      ivmsData.forEach((item) => {
+    // 2. Process truckAlarms (Topic 3 - per-truck detailed records)
+    if (truckAlarms && truckAlarms.length > 0) {
+      truckAlarms.forEach((item) => {
         if (item.plate) {
           const key = normalizePlateValue(item.plate);
           if (key && key !== 'ALL') {
-            // If truckAlarms is empty, populate from ivmsData directly
-            if (!truckAlarms || truckAlarms.length === 0) {
-              map[key] = (map[key] || 0) + (Number(item.totalAlarm) || 0);
+            if (map[key] === undefined) {
+              map[key] = Number(item.totalAlarm) || 0;
             }
           }
         }
@@ -437,8 +484,13 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
   );
 
   const totalAlarms = useMemo(() => {
-    return filteredFleet.reduce((sum, f) => sum + getVehicleAlarms(f), 0);
-  }, [filteredFleet, getVehicleAlarms]);
+    const fleetSum = filteredFleet.reduce((sum, f) => sum + getVehicleAlarms(f), 0);
+    if (isLiveLinked && ivmsData && ivmsData.length > 0) {
+      const ivmsSum = ivmsData.reduce((sum, item) => sum + (Number(item.totalAlarm) || 0), 0);
+      return Math.max(ivmsSum, fleetSum);
+    }
+    return fleetSum;
+  }, [filteredFleet, getVehicleAlarms, isLiveLinked, ivmsData]);
 
   const handleExport = () => {
     const data = filteredFleet.map((f) => ({
@@ -481,6 +533,22 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
               <X className="w-4 h-4" />
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Parsing error notification */}
+      {parseError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 text-rose-800 text-xs flex items-center justify-between font-medium">
+          <div className="flex items-center space-x-2">
+            <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+            <span>{sanitizeErrorMessage(parseError)}</span>
+          </div>
+          <button
+            onClick={() => setParseError(null)}
+            className="text-rose-600 hover:text-rose-800 p-1"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 

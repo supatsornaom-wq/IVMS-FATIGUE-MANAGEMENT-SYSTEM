@@ -36,7 +36,10 @@ import {
   Navigation,
   Eye,
   Calendar,
+  History,
+  Power,
 } from 'lucide-react';
+import { ImportLogsModal } from './ImportLogsModal';
 import * as XLSX from 'xlsx';
 import { TruckAlarmRecord } from '../types';
 import {
@@ -57,6 +60,7 @@ import {
   FATIGUE_ALARM_EVENTS,
   ATTENTION_OFF_ROAD_EVENTS,
   FIELD_OF_VIEW_EXCEPTION_EVENTS,
+  sanitizeErrorMessage,
 } from '../utils/alarmUtils';
 import { parseDocumentUnified } from '../utils/documentParser';
 import { SHEStorage } from '../utils/storage';
@@ -112,6 +116,7 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
 
   // Modals
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
+  const [isImportLogsOpen, setIsImportLogsOpen] = useState<boolean>(false);
   const [isAddEditModalOpen, setIsAddEditModalOpen] = useState<boolean>(false);
   const [editingRecord, setEditingRecord] = useState<TruckAlarmRecord | null>(null);
   const [deletingRecordId, setDeletingRecordId] = useState<string | null>(null);
@@ -338,7 +343,7 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
       });
     } catch (err: any) {
       console.error('File Upload Error:', err);
-      setImportResultMsg({ type: 'error', text: err.message || 'เกิดข้อผิดพลาดในการอ่านไฟล์' });
+      setImportResultMsg({ type: 'error', text: sanitizeErrorMessage(err) });
     } finally {
       setIsParsingFile(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -457,7 +462,7 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
     SHEStorage.addImportLog({
       systemName: systemName as any,
       moduleName: systemName === 'FATIGUE' ? 'สถิติรายทะเบียน (FATIGUE)' : 'สถิติรายทะเบียน (IVMS)',
-      fileName: fileName || 'ไฟล์ข้อมูลสถิติรายทะเบียน',
+      fileName: uploadedFileName || 'ไฟล์ข้อมูลสถิติรายทะเบียน',
       recordCount: previewRecords.length,
       addedCount,
       duplicateCount,
@@ -465,20 +470,11 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
       details: `เพิ่มข้อมูลใหม่ ${addedCount} รายการ, ตัดข้อมูลซ้ำ ${duplicateCount} รายการ, ข้อมูลสะสมรวม ${updatedList.length} รายการ`,
     });
 
-    setImportResultMsg({
-      type: 'success',
-      text: `นำเข้าข้อมูลสำเร็จ! เพิ่มข้อมูลใหม่ ${addedCount} รายการ ${
-        autoDeduplicate ? `(ตัดข้อมูลซ้ำตามเลขที่ Event ID ทิ้ง ${duplicateCount} รายการ)` : ''
-      }`,
-    });
-
-    setTimeout(() => {
-      setIsImportModalOpen(false);
-      setPreviewRecords([]);
-      setImportText('');
-      setUploadedFileName('');
-      setImportResultMsg(null);
-    }, 1800);
+    setIsImportModalOpen(false);
+    setPreviewRecords([]);
+    setImportText('');
+    setUploadedFileName('');
+    setImportResultMsg(null);
   };
 
   // Single Add/Edit modal form states
@@ -533,17 +529,26 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
       }
 
       const effectiveType = r.alarmType || getAlarmTypeForEvent(r.event, systemName);
+      const isNotReady = r.alarmType === 'FATIGUE ไม่พร้อมใช้งาน' || r.event === 'FATIGUE ไม่พร้อมใช้งาน' || effectiveType === 'FATIGUE ไม่พร้อมใช้งาน';
       const matchPlate = filterPlate === 'ALL' || r.plate === filterPlate;
-      const matchType =
-        filterAlarmType === 'ALL' ||
-        r.alarmType === filterAlarmType ||
-        effectiveType === filterAlarmType ||
-        (filterAlarmType === 'Fatigue' && (r.alarmType === 'Safety alarm' || effectiveType === 'Safety alarm')) ||
-        (filterAlarmType === 'Attention off road' && (r.alarmType === 'Checking alarm' || effectiveType === 'Checking alarm')) ||
-        (filterAlarmType === 'Field of view exception' && (r.alarmType === 'Abnormal alarm' || effectiveType === 'Abnormal alarm')) ||
-        (filterAlarmType === 'Safety alarm' && (r.alarmType === 'Fatigue' || effectiveType === 'Fatigue')) ||
-        (filterAlarmType === 'Checking alarm' && (r.alarmType === 'Attention off road' || effectiveType === 'Attention off road')) ||
-        (filterAlarmType === 'Abnormal alarm' && (r.alarmType === 'Field of view exception' || effectiveType === 'Field of view exception'));
+
+      let matchType = filterAlarmType === 'ALL';
+      if (!matchType) {
+        if (filterAlarmType === 'FATIGUE ไม่พร้อมใช้งาน') {
+          matchType = isNotReady;
+        } else if (filterAlarmType === 'Attention off road') {
+          matchType = !isNotReady && (r.alarmType === 'Attention off road' || effectiveType === 'Attention off road' || (systemName !== 'FATIGUE' && (r.alarmType === 'Checking alarm' || effectiveType === 'Checking alarm')));
+        } else {
+          matchType =
+            r.alarmType === filterAlarmType ||
+            effectiveType === filterAlarmType ||
+            (filterAlarmType === 'Fatigue' && (r.alarmType === 'Safety alarm' || effectiveType === 'Safety alarm')) ||
+            (filterAlarmType === 'Field of view exception' && (r.alarmType === 'Abnormal alarm' || effectiveType === 'Abnormal alarm')) ||
+            (filterAlarmType === 'Safety alarm' && (r.alarmType === 'Fatigue' || effectiveType === 'Fatigue')) ||
+            (filterAlarmType === 'Checking alarm' && (r.alarmType === 'Attention off road' || effectiveType === 'Attention off road')) ||
+            (filterAlarmType === 'Abnormal alarm' && (r.alarmType === 'Field of view exception' || effectiveType === 'Field of view exception'));
+        }
+      }
       const matchSearch =
         !searchQuery ||
         r.plate.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -688,6 +693,9 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
     const checkingAlarms = filteredRecords
       .filter((r) => {
         const type = r.alarmType || getAlarmTypeForEvent(r.event, systemName);
+        if (systemName === 'FATIGUE') {
+          return (type === 'Attention off road' || type === 'Checking alarm') && r.event !== 'FATIGUE ไม่พร้อมใช้งาน' && type !== 'FATIGUE ไม่พร้อมใช้งาน';
+        }
         return type === 'Checking alarm' || type === 'Attention off road';
       })
       .reduce((sum, r) => sum + (r.totalAlarm || 0), 0);
@@ -699,9 +707,16 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
       })
       .reduce((sum, r) => sum + (r.totalAlarm || 0), 0);
 
+    const fatigueNotReadyAlarms = filteredRecords
+      .filter((r) => {
+        const type = r.alarmType || getAlarmTypeForEvent(r.event, systemName);
+        return type === 'FATIGUE ไม่พร้อมใช้งาน' || r.event === 'FATIGUE ไม่พร้อมใช้งาน';
+      })
+      .reduce((sum, r) => sum + (r.totalAlarm || 0), 0);
+
     const uniqueTrucks = new Set(filteredRecords.map((r) => r.plate)).size;
 
-    return { totalAlarms, safetyAlarms, checkingAlarms, abnormalAlarms, uniqueTrucks };
+    return { totalAlarms, safetyAlarms, checkingAlarms, abnormalAlarms, fatigueNotReadyAlarms, uniqueTrucks };
   }, [filteredRecords, systemName]);
 
   // Delete record
@@ -711,10 +726,20 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
 
   const confirmDeleteRecord = () => {
     if (deletingRecordId) {
+      const targetRec = truckAlarms.find((r) => r.id === deletingRecordId);
       const updated = truckAlarms.filter((r) => r.id !== deletingRecordId);
       onUpdateTruckAlarms(updated);
       setSelectedIds((prev) => prev.filter((i) => i !== deletingRecordId));
       setDeletingRecordId(null);
+
+      SHEStorage.addImportLog({
+        systemName: systemName as any,
+        moduleName: systemName === 'FATIGUE' ? 'สถิติรายทะเบียน (FATIGUE - ลบข้อมูล)' : 'สถิติรายทะเบียน (IVMS - ลบข้อมูล)',
+        fileName: 'ลบข้อมูลด้วยตนเอง',
+        recordCount: 1,
+        status: 'WARNING',
+        details: `ลบสถิติรายทะเบียน: ${targetRec ? `${targetRec.plate} (${targetRec.event})` : deletingRecordId}`,
+      });
     }
   };
 
@@ -737,19 +762,39 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
 
   const handleExecuteBulkDelete = () => {
     if (selectedIds.length === 0) return;
+    const deletedCount = selectedIds.length;
     const updated = truckAlarms.filter((r) => !selectedIds.includes(r.id));
     onUpdateTruckAlarms(updated);
     setSelectedIds([]);
     setIsBulkDeleteModalOpen(false);
+
+    SHEStorage.addImportLog({
+      systemName: systemName as any,
+      moduleName: systemName === 'FATIGUE' ? 'สถิติรายทะเบียน (FATIGUE - ลบข้อมูลแบบกลุ่ม)' : 'สถิติรายทะเบียน (IVMS - ลบข้อมูลแบบกลุ่ม)',
+      fileName: 'ลบข้อมูลแบบกลุ่ม',
+      recordCount: deletedCount,
+      status: 'WARNING',
+      details: `ลบข้อมูลสถิติรายทะเบียนจำนวน ${deletedCount} รายการ`,
+    });
   };
 
   const handleClearAllData = () => {
+    const deletedCount = truckAlarms.length;
     onUpdateTruckAlarms([]);
     if (onUpdateLastUpdated) {
       onUpdateLastUpdated('ยังไม่มีการนำเข้าข้อมูล');
     }
     setSelectedIds([]);
     setIsClearAllModalOpen(false);
+
+    SHEStorage.addImportLog({
+      systemName: systemName as any,
+      moduleName: systemName === 'FATIGUE' ? 'สถิติรายทะเบียน (FATIGUE - รีเซ็ต/ล้างข้อมูล)' : 'สถิติรายทะเบียน (IVMS - รีเซ็ต/ล้างข้อมูล)',
+      fileName: 'รีเซ็ตข้อมูลทั้งหมด',
+      recordCount: deletedCount,
+      status: 'SYSTEM',
+      details: `รีเซ็ต/ล้างข้อมูลสถิติรายทะเบียนทั้งหมด (ลบไป ${deletedCount} รายการ)`,
+    });
   };
 
   // Open add/edit modal
@@ -805,8 +850,26 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
     let updated: TruckAlarmRecord[];
     if (editingRecord) {
       updated = truckAlarms.map((r) => (r.id === editingRecord.id ? recordToSave : r));
+      SHEStorage.addImportLog({
+        systemName: systemName as any,
+        moduleName: systemName === 'FATIGUE' ? 'สถิติรายทะเบียน (FATIGUE - แก้ไขข้อมูล)' : 'สถิติรายทะเบียน (IVMS - แก้ไขข้อมูล)',
+        fileName: 'แก้ไขข้อมูลด้วยตนเอง',
+        recordCount: 1,
+        updatedCount: 1,
+        status: 'SUCCESS',
+        details: `แก้ไขรายการทะเบียน: ${recordToSave.plate} (${recordToSave.event}), จำนวน ${recordToSave.totalAlarm} ครั้ง`,
+      });
     } else {
       updated = [recordToSave, ...truckAlarms];
+      SHEStorage.addImportLog({
+        systemName: systemName as any,
+        moduleName: systemName === 'FATIGUE' ? 'สถิติรายทะเบียน (FATIGUE - เพิ่มข้อมูล)' : 'สถิติรายทะเบียน (IVMS - เพิ่มข้อมูล)',
+        fileName: 'เพิ่มข้อมูลด้วยตนเอง',
+        recordCount: 1,
+        addedCount: 1,
+        status: 'SUCCESS',
+        details: `เพิ่มรายการทะเบียนใหม่: ${recordToSave.plate} (${recordToSave.event}), จำนวน ${recordToSave.totalAlarm} ครั้ง`,
+      });
     }
 
     onUpdateTruckAlarms(updated);
@@ -963,6 +1026,15 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
             </div>
 
             <button
+              onClick={() => setIsImportLogsOpen(true)}
+              className="bg-amber-950/80 hover:bg-amber-900 text-amber-200 font-bold px-4 py-2.5 rounded-xl text-xs flex items-center space-x-2 shadow-sm transition-all cursor-pointer border border-amber-700/80"
+              title="ดูประวัติการนำเข้าข้อมูลสถิติรายคันย้อนหลัง"
+            >
+              <History className="w-4 h-4 text-amber-400" />
+              <span>ประวัติการนำเข้า</span>
+            </button>
+
+            <button
               onClick={() => setIsImportModalOpen(true)}
               className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-4 py-2.5 rounded-xl text-xs flex items-center space-x-2 shadow-sm transition-all cursor-pointer border border-amber-300"
             >
@@ -1022,7 +1094,7 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
       </div>
 
       {/* Metric Cards Summary */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5">
+      <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 ${systemName === 'FATIGUE' ? 'xl:grid-cols-6' : 'xl:grid-cols-5'} gap-3.5`}>
         {/* Total Alarms - Blue/Sky tone */}
         <div className="bg-gradient-to-br from-sky-50 via-sky-100/60 to-blue-50 border border-sky-300 rounded-xl p-4 flex items-center justify-between shadow-sm hover:shadow transition-shadow">
           <div>
@@ -1059,13 +1131,27 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
             </p>
             <p className="text-2xl font-black text-amber-800 mt-1 font-mono">{summaryStats.checkingAlarms.toLocaleString()} ครั้ง</p>
             <p className="text-[11px] text-amber-800 font-bold mt-0.5">
-              {systemName === 'FATIGUE' ? 'ใช้โทรศัพท์ / ไม่มองทาง / เหม่อลอย' : 'ไม่รูดบัตร / MDVR / กล้องดับ'}
+              {systemName === 'FATIGUE' ? 'ใช้โทรศัพท์ / ไม่มองทาง' : 'ไม่รูดบัตร / MDVR / กล้องดับ'}
             </p>
           </div>
           <div className="w-10 h-10 rounded-lg bg-amber-500 text-white border border-amber-600 flex items-center justify-center shadow-xs">
             <Clock className="w-5 h-5" />
           </div>
         </div>
+
+        {/* FATIGUE ไม่พร้อมใช้งาน - Card if FATIGUE system */}
+        {systemName === 'FATIGUE' && (
+          <div className="bg-gradient-to-br from-purple-50 via-purple-100/60 to-indigo-50 border border-purple-300 rounded-xl p-4 flex items-center justify-between shadow-sm hover:shadow transition-shadow">
+            <div>
+              <p className="text-xs text-purple-950 font-bold">FATIGUE ไม่พร้อมใช้งาน</p>
+              <p className="text-2xl font-black text-purple-800 mt-1 font-mono">{summaryStats.fatigueNotReadyAlarms.toLocaleString()} ครั้ง</p>
+              <p className="text-[11px] text-purple-800 font-bold mt-0.5">ระบบ / กล้อง FATIGUE ไม่พร้อมใช้งาน</p>
+            </div>
+            <div className="w-10 h-10 rounded-lg bg-purple-600 text-white border border-purple-700 flex items-center justify-center shadow-xs">
+              <Power className="w-5 h-5" />
+            </div>
+          </div>
+        )}
 
         {/* Abnormal Alarm / Field of view exception - Rose/Red tone */}
         <div className="bg-gradient-to-br from-rose-50 via-rose-100/60 to-red-50 border border-rose-300 rounded-xl p-4 flex items-center justify-between shadow-sm hover:shadow transition-shadow">
@@ -1206,6 +1292,7 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
                   <option value="Fatigue">Fatigue (อาการง่วงนอน/เหนื่อยล้า)</option>
                   <option value="Attention off road">Attention off road (เสียสมาธิ/ไม่มองทาง)</option>
                   <option value="Field of view exception">Field of view exception (กล้องเบี่ยงเบน/บดบัง)</option>
+                  <option value="FATIGUE ไม่พร้อมใช้งาน">FATIGUE ไม่พร้อมใช้งาน</option>
                 </>
               ) : (
                 <>
@@ -2553,6 +2640,7 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
                         <option value="Fatigue">Fatigue (อาการง่วงนอน/เหนื่อยล้า)</option>
                         <option value="Attention off road">Attention off road (เสียสมาธิ/ไม่มองทาง)</option>
                         <option value="Field of view exception">Field of view exception (กล้องเบี่ยงเบน/บดบัง)</option>
+                        <option value="FATIGUE ไม่พร้อมใช้งาน">FATIGUE ไม่พร้อมใช้งาน</option>
                       </>
                     ) : (
                       <>
@@ -2759,6 +2847,13 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Import Logs Modal */}
+      <ImportLogsModal
+        isOpen={isImportLogsOpen}
+        onClose={() => setIsImportLogsOpen(false)}
+        currentSystemName={systemName}
+      />
     </div>
   );
 };

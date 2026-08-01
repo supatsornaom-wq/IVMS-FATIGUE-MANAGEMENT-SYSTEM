@@ -249,11 +249,12 @@ export interface IvmsAlarmRecord {
   month: string;
   year: number;
   contractGroup: 'COD-CLEAN/FUEL-SOUTH' | 'STO/COD-AVIA-SOUTH' | string;
-  alarmType: 'Abnormal alarm' | 'Checking alarm' | 'Safety alarm' | 'Fatigue' | 'Attention off road' | 'Field of view exception' | string;
+  alarmType: 'Abnormal alarm' | 'Checking alarm' | 'Safety alarm' | 'Fatigue' | 'Attention off road' | 'Field of view exception' | 'FATIGUE ไม่พร้อมใช้งาน' | string;
   event: string;
   totalAlarm: number;
   plate?: string;
   driverName?: string;
+  importedAt?: string;
 }
 
 export interface VehicleFleetItem {
@@ -360,7 +361,7 @@ export interface ImportLogEntry {
   updatedCount?: number;
   duplicateCount?: number;
   importedBy?: string;
-  status: 'SUCCESS' | 'WARNING' | 'FAILED';
+  status: 'SUCCESS' | 'WARNING' | 'FAILED' | 'SYSTEM' | string;
   details?: string;
 }
 

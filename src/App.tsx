@@ -18,6 +18,7 @@ import { SafetyNewsView } from './components/SafetyNewsView';
 import { SafetyPlanView } from './components/SafetyPlanView';
 import { ExportDataModal } from './components/ExportDataModal';
 import { SHEStorage } from './utils/storage';
+import { normalizePlateValue, normalizeContractGroup, formatThaiDateTime } from './utils/alarmUtils';
 import {
   AccidentRecord,
   NearMissRecord,
@@ -63,9 +64,6 @@ export default function App() {
 
   // Load from Storage
   useEffect(() => {
-    // Clear IVMS Management data to 0 as requested
-    SHEStorage.clearIvmsManagementDataToZero();
-
     setAccidents(SHEStorage.getAccidents());
     setNearMisses(SHEStorage.getNearMisses());
     setRisks(SHEStorage.getRisks());
@@ -87,14 +85,81 @@ export default function App() {
     setFatigueTruckAlarmsLastUpdated(SHEStorage.getFatigueTruckAlarmsLastUpdated());
   }, []);
 
+  const syncIvmsToFleet = (updatedList: IvmsAlarmRecord[], system: 'IVMS' | 'FATIGUE') => {
+    // Build / Update Vehicle Fleet items only (Do NOT overwrite Topic 3 TruckAlarms)
+    const currentFleet = system === 'FATIGUE'
+      ? (fatigueVehicles.length > 0 ? fatigueVehicles : SHEStorage.getFatigueVehicleFleet())
+      : (vehicles.length > 0 ? vehicles : SHEStorage.getVehicleFleet());
+
+    const fleetMap = new Map<string, VehicleFleetItem>();
+    (currentFleet || []).forEach((v) => {
+      const normP = normalizePlateValue(v.plate);
+      if (normP) {
+        fleetMap.set(normP, { ...v, totalAlarms: 0 });
+      }
+    });
+
+    const plateAlarmsSumMap: { [plate: string]: { total: number; driverName?: string; contractGroup?: string } } = {};
+
+    updatedList.forEach((r) => {
+      if (r.plate) {
+        const normP = normalizePlateValue(r.plate);
+        if (normP && normP !== 'ALL') {
+          if (!plateAlarmsSumMap[normP]) {
+            plateAlarmsSumMap[normP] = { total: 0, driverName: r.driverName, contractGroup: r.contractGroup };
+          }
+          plateAlarmsSumMap[normP].total += Number(r.totalAlarm) || 0;
+          if (!plateAlarmsSumMap[normP].driverName && r.driverName) {
+            plateAlarmsSumMap[normP].driverName = r.driverName;
+          }
+        }
+      }
+    });
+
+    Object.entries(plateAlarmsSumMap).forEach(([normP, info]) => {
+      if (fleetMap.has(normP)) {
+        const existing = fleetMap.get(normP)!;
+        fleetMap.set(normP, {
+          ...existing,
+          totalAlarms: info.total,
+          driverName: existing.driverName || info.driverName || 'พนักงานขับรถ',
+          contractGroup: existing.contractGroup || normalizeContractGroup(info.contractGroup || '', normP),
+        });
+      } else {
+        fleetMap.set(normP, {
+          plate: normP,
+          type: 'รถหัวลากเทรลเลอร์',
+          contractGroup: normalizeContractGroup(info.contractGroup || 'COD-CLEAN/FUEL-SOUTH', normP),
+          driverName: info.driverName || 'พนักงานขับรถ',
+          totalMileageKm: 0,
+          totalAlarms: info.total,
+          lastInspectionDate: new Date().toISOString().split('T')[0],
+          status: 'พร้อมใช้งาน',
+        });
+      }
+    });
+
+    const updatedFleet = Array.from(fleetMap.values());
+
+    if (system === 'FATIGUE') {
+      setFatigueVehicles(updatedFleet);
+      SHEStorage.setFatigueVehicleFleet(updatedFleet);
+    } else {
+      setVehicles(updatedFleet);
+      SHEStorage.setVehicleFleet(updatedFleet);
+    }
+  };
+
   const handleUpdateIvmsAlarms = (updatedList: IvmsAlarmRecord[]) => {
     setIvmsAlarms(updatedList);
     SHEStorage.setIvmsAlarms(updatedList);
+    syncIvmsToFleet(updatedList, 'IVMS');
   };
 
   const handleUpdateFatigueAlarms = (updatedList: IvmsAlarmRecord[]) => {
     setFatigueAlarms(updatedList);
     SHEStorage.setFatigueAlarms(updatedList);
+    syncIvmsToFleet(updatedList, 'FATIGUE');
   };
 
   const handleUpdateVehicles = (updatedList: VehicleFleetItem[]) => {

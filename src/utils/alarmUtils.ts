@@ -54,6 +54,7 @@ export const ATTENTION_OFF_ROAD_EVENTS = [
   'Attention off road - notifiable distracted driving',
   'Attention off road - notifiable eye closure',
   'Attention off road - Other distraction',
+  'FATIGUE ไม่พร้อมใช้งาน',
 ] as const;
 
 export const FIELD_OF_VIEW_EXCEPTION_EVENTS = [
@@ -134,6 +135,14 @@ export function getAlarmTypeForEvent(rawEvent?: string, systemName?: string): st
 
   if (systemName === 'FATIGUE') {
     if (
+      clean.includes('FATIGUE ไม่พร้อมใช้งาน') ||
+      clean.includes('Fatigue ไม่พร้อมใช้งาน') ||
+      clean.includes('ไม่พร้อมใช้งาน') ||
+      (lower.includes('fatigue') && lower.includes('ไม่พร้อม'))
+    ) {
+      return 'FATIGUE ไม่พร้อมใช้งาน';
+    }
+    if (
       lower.includes('microsleep') ||
       lower.includes('drowsy') ||
       lower.includes('drowsiness') ||
@@ -158,13 +167,11 @@ export function getAlarmTypeForEvent(rawEvent?: string, systemName?: string): st
       lower.includes('out of position') ||
       lower.includes('sensors covered') ||
       lower.includes('sensor covered') ||
-      lower.includes('fatigue ไม่พร้อม') ||
       clean.includes('มุมมองกล้อง') ||
       clean.includes('กล้องเบลอ') ||
       clean.includes('ปิดบังใบหน้า') ||
       clean.includes('ตรวจไม่พบ') ||
       clean.includes('เลนส์กล้อง') ||
-      clean.includes('ไม่พร้อมใช้งาน') ||
       clean.includes('กล้องเอียง') ||
       clean.includes('กล้องหลุดโฟกัส') ||
       clean.includes('บดบัง')
@@ -292,7 +299,7 @@ export function normalizeEventName(rawEvent?: string): string {
     return 'GPS ถูกถอด/หลุดหลวม';
   }
   if (clean.toLowerCase().includes('fatigue') && clean.includes('ไม่พร้อม')) {
-    return 'Fatigue ไม่พร้อมใช้งาน';
+    return 'FATIGUE ไม่พร้อมใช้งาน';
   }
   if (clean.includes('จอดรถติดเครื่อง')) {
     return 'จอดรถติดเครื่องนานเกินกว่ากำหนด';
@@ -561,6 +568,7 @@ export function normalizeYearValue(yearVal: any): number {
     else return 2026;
   }
   if (y > 2500) y -= 543; // Convert Thai Buddhist year to AD
+  if (y < 2000 || y > 2100) return 2026; // Guard against Excel serial 0 (year 1899/1900)
   return y;
 }
 
@@ -1381,5 +1389,49 @@ export function generateLocationHotspotsForAlarms(records: any[]): any[] {
   });
 
   return Array.from(hotspotMap.values()).sort((a, b) => b.occurrences - a.occurrences);
+}
+
+export const formatThaiDateTime = (d: Date = new Date()): string => {
+  const thaiMonths = [
+    'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+    'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',
+  ];
+  const day = d.getDate();
+  const month = thaiMonths[d.getMonth()];
+  const year = d.getFullYear() + 543;
+  const hours = String(d.getHours()).padStart(2, '0');
+  const minutes = String(d.getMinutes()).padStart(2, '0');
+  return `${day} ${month} ${year} เวลา ${hours}:${minutes} น.`;
+};
+
+export function sanitizeErrorMessage(err: any): string {
+  if (!err) return 'เกิดข้อผิดพลาดขึ้นในระบบ กรุณาลองใหม่อีกครั้ง';
+  const msg = typeof err === 'string' ? err : err.message || String(err);
+
+  if (
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('Quota exceeded') ||
+    msg.includes('quota') ||
+    msg.includes('rate-limits') ||
+    msg.includes('generativelanguage') ||
+    msg.includes('generate_content_free_tier_requests')
+  ) {
+    return 'โควตาการใช้งาน Gemini AI ฟรีประจำวันเต็มแล้ว (Quota Exceeded) กรุณาใช้อัปโหลดไฟล์ Excel / CSV โดยตรง หรือลองใหม่อีกครั้งเมื่อโควตารีเซ็ต';
+  }
+
+  if (msg.trim().startsWith('{') && (msg.includes('error') || msg.includes('code'))) {
+    try {
+      const parsed = JSON.parse(msg);
+      if (parsed?.error?.message) {
+        return sanitizeErrorMessage(parsed.error.message);
+      }
+    } catch (e) {
+      // ignore
+    }
+    return 'โควตาการใช้งาน Gemini AI ฟรีประจำวันเต็มแล้ว (Quota Exceeded) กรุณาใช้อัปโหลดไฟล์ Excel / CSV โดยตรง หรือลองใหม่อีกครั้ง';
+  }
+
+  return msg;
 }
 
