@@ -12,6 +12,7 @@ import {
   InspectionChecklistCategory,
   IvmsAlarmRecord,
   TruckAlarmRecord,
+  TruckShipmentRecord,
   ImportLogEntry,
 } from '../types';
 import { RAW_IVMS_DATA, INITIAL_VEHICLE_FLEET, VehicleFleetItem, INITIAL_TRUCK_ALARM_RECORDS } from '../data/ivmsData';
@@ -1740,16 +1741,85 @@ const INITIAL_KPIS: SafetyKPI[] = [
   },
 ];
 
-// Helper to get or init LocalStorage
+// In-Memory Cache for fast synchronous reads & zero latency
+const memoryStorageCache = new Map<string, any>();
+
+// IndexedDB Engine for high-capacity offline storage (No 5MB LocalStorage Quota Limit)
+const IDB_NAME = 'SHE_COMPLIANCE_STORAGE_V2';
+const IDB_STORE_NAME = 'she_app_records';
+
+function openSHEDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof window === 'undefined' || !window.indexedDB) {
+      reject(new Error('IndexedDB unavailable in current context'));
+      return;
+    }
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
+        db.createObjectStore(IDB_STORE_NAME);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function saveToIndexedDB<T>(key: string, value: T): Promise<void> {
+  try {
+    const db = await openSHEDatabase();
+    const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+    const store = tx.objectStore(IDB_STORE_NAME);
+    store.put(value, `SHE_COMPLIANCE_${key}`);
+    await new Promise((res, rej) => {
+      tx.oncomplete = res;
+      tx.onerror = rej;
+    });
+  } catch (err) {
+    console.warn(`[SHEStorage] IndexedDB save notice for ${key}:`, err);
+  }
+}
+
+async function loadFromIndexedDB<T>(key: string): Promise<T | null> {
+  try {
+    const db = await openSHEDatabase();
+    const tx = db.transaction(IDB_STORE_NAME, 'readonly');
+    const store = tx.objectStore(IDB_STORE_NAME);
+    const req = store.get(`SHE_COMPLIANCE_${key}`);
+    return new Promise((resolve) => {
+      req.onsuccess = () => {
+        resolve(req.result !== undefined ? req.result : null);
+      };
+      req.onerror = () => resolve(null);
+    });
+  } catch (err) {
+    console.warn(`[SHEStorage] IndexedDB load notice for ${key}:`, err);
+    return null;
+  }
+}
+
+// Helper to get or init LocalStorage with Memory & IndexedDB Fallback
 function getStored<T>(key: string, initial: T): T {
+  // 1. Check in-memory cache first
+  if (memoryStorageCache.has(key)) {
+    return memoryStorageCache.get(key);
+  }
+
+  // 2. Check localStorage
   try {
     const item = localStorage.getItem(`SHE_COMPLIANCE_${key}`);
     if (item) {
-      return JSON.parse(item);
+      const parsed = JSON.parse(item);
+      memoryStorageCache.set(key, parsed);
+      return parsed;
     }
   } catch (e) {
-    console.error('Failed to read localStorage:', e);
+    console.error('[SHEStorage] Failed to read localStorage:', e);
   }
+
+  // 3. Fallback to initial default
+  memoryStorageCache.set(key, initial);
   return initial;
 }
 
@@ -1784,12 +1854,28 @@ function triggerBackgroundGoogleSync() {
 }
 
 function setStored<T>(key: string, value: T): void {
+  // 1. Always update memory cache immediately for zero-latency UI updates
+  memoryStorageCache.set(key, value);
+
+  // 2. Broadcast custom event so parent App and all active views update state instantly
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('she_storage_updated', {
+      detail: { key, value }
+    }));
+  }
+
+  // 3. Try saving to LocalStorage (best effort)
   try {
     localStorage.setItem(`SHE_COMPLIANCE_${key}`, JSON.stringify(value));
-    triggerBackgroundGoogleSync();
   } catch (e) {
-    console.error('Failed to write localStorage:', e);
+    console.warn(`[SHEStorage] LocalStorage quota exceeded for ${key}. Data will be safely stored in IndexedDB:`, e);
   }
+
+  // 4. Always save to IndexedDB asynchronously (Unlimited Quota Storage)
+  saveToIndexedDB(key, value);
+
+  // 5. Trigger Google Sheet sync if enabled
+  triggerBackgroundGoogleSync();
 }
 
 const INITIAL_TRAININGS: SafetyTrainingRecord[] = [
@@ -2122,7 +2208,11 @@ const INITIAL_SAFETY_PLANS: SafetyPlanItem[] = [
   },
 ];
 
+const INITIAL_TRUCK_SHIPMENTS: TruckShipmentRecord[] = [];
+
 export const SHEStorage = {
+  getTruckShipments: (): TruckShipmentRecord[] => getStored<TruckShipmentRecord[]>('TRUCK_SHIPMENTS', INITIAL_TRUCK_SHIPMENTS),
+  setTruckShipments: (records: TruckShipmentRecord[]) => setStored('TRUCK_SHIPMENTS', records),
   getAccidents: () => {
     const data = getStored<AccidentRecord[]>('ACCIDENTS', INITIAL_ACCIDENTS);
     if (!data || data.length < 20 || !data.some((a) => a.fleet)) {
@@ -2342,6 +2432,50 @@ export const SHEStorage = {
     setStored('TRUCK_ALARMS_LAST_UPDATED', 'ยังไม่มีการนำเข้าข้อมูล');
     setStored('FATIGUE_TRUCK_ALARMS_LAST_UPDATED', 'ยังไม่มีการนำเข้าข้อมูล');
     window.location.reload();
+  },
+
+  /**
+   * Asynchronously hydrates memory cache and notifies callback of IndexedDB values on app startup
+   */
+  initStorageHydration: async (onHydrated?: (key: string, data: any) => void): Promise<void> => {
+    const keysToHydrate = [
+      'IVMS_ALARMS',
+      'FATIGUE_ALARMS',
+      'TRUCK_ALARMS',
+      'FATIGUE_TRUCK_ALARMS',
+      'TRUCK_SHIPMENTS',
+      'VEHICLE_FLEET',
+      'FATIGUE_VEHICLE_FLEET',
+      'ACCIDENTS',
+      'NEARMISSES',
+      'RISKS',
+      'LEGALS',
+      'INSPECTIONS',
+      'WORKPERMITS',
+      'KPIS',
+      'TRAININGS',
+      'NEWS',
+      'SAFETY_PLANS',
+      'CHECKLIST',
+      'IMPORT_LOGS',
+      'IVMS_LAST_UPDATED',
+      'FATIGUE_LAST_UPDATED',
+      'TRUCK_ALARMS_LAST_UPDATED',
+      'FATIGUE_TRUCK_ALARMS_LAST_UPDATED',
+    ];
+
+    for (const key of keysToHydrate) {
+      const idbVal = await loadFromIndexedDB(key);
+      if (idbVal !== null && idbVal !== undefined) {
+        memoryStorageCache.set(key, idbVal);
+        try {
+          localStorage.setItem(`SHE_COMPLIANCE_${key}`, JSON.stringify(idbVal));
+        } catch {}
+        if (onHydrated) {
+          onHydrated(key, idbVal);
+        }
+      }
+    }
   },
 
   // Export CSV formatted data for Google Sheets

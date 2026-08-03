@@ -293,8 +293,8 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
           const alarmType = getAlarmTypeForEvent(event, sysType);
           const driverName = normalizeDriverName(r.driverName, r.title, r.firstName, r.lastName);
           const plate = normalizeVehiclePlate(r.plate || r.vehiclePlate);
-          const mInfo = normalizeMonthNameAndNo(r.monthNo || r.month || r.eventDate || r.date || file.name);
-          const year = normalizeYearValue(r.year || r.eventDate || r.date || file.name);
+          const mInfo = normalizeMonthNameAndNo(r.monthNo || r.month || r.eventDate || r.date, file.name);
+          const year = normalizeYearValue(r.year || r.eventDate || r.date, file.name);
 
           return {
             id: `IVMS-AI-${Date.now()}-${idx}`,
@@ -307,7 +307,7 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
             contractGroup: normalizeContractGroupUtil(r.contractGroup, `${plate} ${driverName}`),
             alarmType,
             event,
-            totalAlarm: Number(r.totalAlarm) || 1,
+            totalAlarm: (cleanEventId || r.eventDate || r.date) ? 1 : (Number(r.totalAlarm) > 0 ? Number(r.totalAlarm) : 1),
             plate: plate !== '-' ? plate : undefined,
             driverName: driverName !== '-' ? driverName : undefined,
           };
@@ -323,7 +323,46 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
 
       const fleetList = systemName === 'FATIGUE' ? SHEStorage.getFatigueVehicleFleet() : SHEStorage.getVehicleFleet();
       const inferredFormatted = inferMissingDriverNamesPass(formatted, fleetList, dataList);
-      setRawImportedRecords(inferredFormatted);
+
+      // Group records by vehicle plate (and event, month, year) to consolidate counts based on vehicle plate occurrences in document
+      const aggregatedMap = new Map<string, IvmsAlarmRecord>();
+      inferredFormatted.forEach((item) => {
+        const p = item.plate && item.plate !== '-' ? normalizeVehiclePlate(item.plate) : 'ไม่ระบุทะเบียน';
+        const normEv = normalizeEventName(item.event || 'เหตุการณ์ทั่วไป') || 'เหตุการณ์ทั่วไป';
+        const mInfo = normalizeMonthNameAndNo(item.month || item.monthNo || item.eventDate);
+        const mName = mInfo.month || 'ไม่ระบุเดือน';
+        const yVal = normalizeYearValue(item.year || item.eventDate || 2026);
+
+        const key = `${p}_${normEv}_${mName}_${yVal}`;
+        const itemAlarmCount = Math.max(1, Number(item.totalAlarm) || 1);
+
+        if (!aggregatedMap.has(key)) {
+          aggregatedMap.set(key, {
+            ...item,
+            plate: p,
+            event: normEv,
+            month: mName,
+            monthNo: mInfo.monthNo,
+            year: yVal,
+            totalAlarm: itemAlarmCount,
+          });
+        } else {
+          const existing = aggregatedMap.get(key)!;
+          existing.totalAlarm += itemAlarmCount;
+          if ((!existing.driverName || existing.driverName === 'ไม่ระบุชื่อ พขร.') && item.driverName) {
+            existing.driverName = item.driverName;
+          }
+          if ((!existing.contractGroup || existing.contractGroup === '-') && item.contractGroup) {
+            existing.contractGroup = item.contractGroup;
+          }
+          if (item.eventDate && item.eventDate.includes('/') && item.eventDate.length > (existing.eventDate || '').length) {
+            existing.eventDate = item.eventDate;
+          }
+        }
+      });
+
+      const aggregatedRecords = Array.from(aggregatedMap.values()).map((r, i) => ({ ...r, no: i + 1 }));
+      setRawImportedRecords(aggregatedRecords);
       setIsImportModalOpen(true);
     } catch (err: any) {
       console.error('File Upload Error:', err);
@@ -364,6 +403,13 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
       status: 'SUCCESS',
       details: `โหมดนำเข้า: ${importMode === 'replace' ? 'แทนที่ข้อมูลทั้งหมด' : 'ต่อท้ายข้อมูล'}, ข้อมูลสะสมรวม: ${finalRecords.length} รายการ`,
     });
+
+    // Reset filters to ensure newly imported records are visible in the table immediately
+    setSearchTerm('');
+    setSelectedMonth('ALL');
+    setSelectedContractGroup('ALL');
+    setSelectedAlarmType('ALL');
+    setCurrentPage(1);
 
     setIsImportModalOpen(false);
     setRawImportedRecords([]);

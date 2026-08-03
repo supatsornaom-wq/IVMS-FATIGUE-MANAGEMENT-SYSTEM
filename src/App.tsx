@@ -6,6 +6,7 @@ import { IvmsAlarmView } from './components/IvmsAlarmView';
 import { VehicleFleetView } from './components/VehicleFleetView';
 import { TruckAlarmStatsView } from './components/TruckAlarmStatsView';
 import { InvestigationReportView } from './components/InvestigationReportView';
+import { TruckShipmentView } from './components/TruckShipmentView';
 import { RiskAssessmentView } from './components/RiskAssessmentView';
 import { LegalComplianceView } from './components/LegalComplianceView';
 import { SafetyInspectionView } from './components/SafetyInspectionView';
@@ -35,6 +36,8 @@ import {
   TruckAlarmRecord,
 } from './types';
 
+import { TruckShipmentRecord } from './types';
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabType>('dashboard');
   const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
@@ -56,33 +59,95 @@ export default function App() {
   const [vehicles, setVehicles] = useState<VehicleFleetItem[]>([]);
   const [truckAlarms, setTruckAlarms] = useState<TruckAlarmRecord[]>([]);
   const [truckAlarmsLastUpdated, setTruckAlarmsLastUpdated] = useState<string>('ยังไม่มีการนำเข้าข้อมูล');
+  const [truckShipments, setTruckShipments] = useState<TruckShipmentRecord[]>([]);
 
   const [fatigueAlarms, setFatigueAlarms] = useState<IvmsAlarmRecord[]>([]);
   const [fatigueVehicles, setFatigueVehicles] = useState<VehicleFleetItem[]>([]);
   const [fatigueTruckAlarms, setFatigueTruckAlarms] = useState<TruckAlarmRecord[]>([]);
   const [fatigueTruckAlarmsLastUpdated, setFatigueTruckAlarmsLastUpdated] = useState<string>('ยังไม่มีการนำเข้าข้อมูล');
 
-  // Load from Storage
+  // Load from Storage & Sync
   useEffect(() => {
-    setAccidents(SHEStorage.getAccidents());
-    setNearMisses(SHEStorage.getNearMisses());
-    setRisks(SHEStorage.getRisks());
-    setLegals(SHEStorage.getLegals());
-    setInspections(SHEStorage.getInspections());
-    setWorkPermits(SHEStorage.getWorkPermits());
-    setKPIs(SHEStorage.getKPIs());
-    setTrainings(SHEStorage.getTrainings());
-    setNewsList(SHEStorage.getNews());
-    setSafetyPlans(SHEStorage.getSafetyPlans());
-    setIvmsAlarms(SHEStorage.getIvmsAlarms());
-    setVehicles(SHEStorage.getVehicleFleet());
-    setTruckAlarms(SHEStorage.getTruckAlarms());
-    setTruckAlarmsLastUpdated(SHEStorage.getTruckAlarmsLastUpdated());
+    // Initial Sync Reads
+    const loadInitialState = () => {
+      setAccidents(SHEStorage.getAccidents());
+      setNearMisses(SHEStorage.getNearMisses());
+      setRisks(SHEStorage.getRisks());
+      setLegals(SHEStorage.getLegals());
+      setInspections(SHEStorage.getInspections());
+      setWorkPermits(SHEStorage.getWorkPermits());
+      setKPIs(SHEStorage.getKPIs());
+      setTrainings(SHEStorage.getTrainings());
+      setNewsList(SHEStorage.getNews());
+      setSafetyPlans(SHEStorage.getSafetyPlans());
+      setIvmsAlarms(SHEStorage.getIvmsAlarms());
+      setVehicles(SHEStorage.getVehicleFleet());
+      setTruckAlarms(SHEStorage.getTruckAlarms());
+      setTruckAlarmsLastUpdated(SHEStorage.getTruckAlarmsLastUpdated());
+      setTruckShipments(SHEStorage.getTruckShipments());
 
-    setFatigueAlarms(SHEStorage.getFatigueAlarms());
-    setFatigueVehicles(SHEStorage.getFatigueVehicleFleet());
-    setFatigueTruckAlarms(SHEStorage.getFatigueTruckAlarms());
-    setFatigueTruckAlarmsLastUpdated(SHEStorage.getFatigueTruckAlarmsLastUpdated());
+      setFatigueAlarms(SHEStorage.getFatigueAlarms());
+      setFatigueVehicles(SHEStorage.getFatigueVehicleFleet());
+      setFatigueTruckAlarms(SHEStorage.getFatigueTruckAlarms());
+      setFatigueTruckAlarmsLastUpdated(SHEStorage.getFatigueTruckAlarmsLastUpdated());
+    };
+
+    loadInitialState();
+
+    // Handler for real-time storage sync across views & components
+    const handleStorageUpdate = (e: any) => {
+      const { key, value } = e.detail || {};
+      if (!key) return;
+
+      if (key === 'IVMS_ALARMS') setIvmsAlarms(value);
+      else if (key === 'FATIGUE_ALARMS') setFatigueAlarms(value);
+      else if (key === 'TRUCK_ALARMS') setTruckAlarms(value);
+      else if (key === 'FATIGUE_TRUCK_ALARMS') setFatigueTruckAlarms(value);
+      else if (key === 'TRUCK_SHIPMENTS') setTruckShipments(value);
+      else if (key === 'VEHICLE_FLEET') setVehicles(value);
+      else if (key === 'FATIGUE_VEHICLE_FLEET') setFatigueVehicles(value);
+      else if (key === 'ACCIDENTS') setAccidents(value);
+      else if (key === 'NEARMISSES') setNearMisses(value);
+      else if (key === 'RISKS') setRisks(value);
+      else if (key === 'LEGALS') setLegals(value);
+      else if (key === 'INSPECTIONS') setInspections(value);
+      else if (key === 'WORKPERMITS') setWorkPermits(value);
+      else if (key === 'KPIS') setKPIs(value);
+      else if (key === 'TRAININGS') setTrainings(value);
+      else if (key === 'NEWS') setNewsList(value);
+      else if (key === 'SAFETY_PLANS') setSafetyPlans(value);
+      else if (key === 'TRUCK_ALARMS_LAST_UPDATED') setTruckAlarmsLastUpdated(value);
+      else if (key === 'FATIGUE_TRUCK_ALARMS_LAST_UPDATED') setFatigueTruckAlarmsLastUpdated(value);
+    };
+
+    window.addEventListener('she_storage_updated', handleStorageUpdate);
+
+    // Hydrate asynchronously from IndexedDB on app startup
+    SHEStorage.initStorageHydration((key, value) => {
+      if (key === 'IVMS_ALARMS') setIvmsAlarms(value);
+      else if (key === 'FATIGUE_ALARMS') setFatigueAlarms(value);
+      else if (key === 'TRUCK_ALARMS') setTruckAlarms(value);
+      else if (key === 'FATIGUE_TRUCK_ALARMS') setFatigueTruckAlarms(value);
+      else if (key === 'TRUCK_SHIPMENTS') setTruckShipments(value);
+      else if (key === 'VEHICLE_FLEET') setVehicles(value);
+      else if (key === 'FATIGUE_VEHICLE_FLEET') setFatigueVehicles(value);
+      else if (key === 'ACCIDENTS') setAccidents(value);
+      else if (key === 'NEARMISSES') setNearMisses(value);
+      else if (key === 'RISKS') setRisks(value);
+      else if (key === 'LEGALS') setLegals(value);
+      else if (key === 'INSPECTIONS') setInspections(value);
+      else if (key === 'WORKPERMITS') setWorkPermits(value);
+      else if (key === 'KPIS') setKPIs(value);
+      else if (key === 'TRAININGS') setTrainings(value);
+      else if (key === 'NEWS') setNewsList(value);
+      else if (key === 'SAFETY_PLANS') setSafetyPlans(value);
+      else if (key === 'TRUCK_ALARMS_LAST_UPDATED') setTruckAlarmsLastUpdated(value);
+      else if (key === 'FATIGUE_TRUCK_ALARMS_LAST_UPDATED') setFatigueTruckAlarmsLastUpdated(value);
+    });
+
+    return () => {
+      window.removeEventListener('she_storage_updated', handleStorageUpdate);
+    };
   }, []);
 
   const syncIvmsToFleet = (updatedList: IvmsAlarmRecord[], system: 'IVMS' | 'FATIGUE') => {
@@ -180,6 +245,11 @@ export default function App() {
   const handleUpdateTruckAlarmsLastUpdated = (dateTimeStr: string) => {
     setTruckAlarmsLastUpdated(dateTimeStr);
     SHEStorage.setTruckAlarmsLastUpdated(dateTimeStr);
+  };
+
+  const handleUpdateTruckShipments = (updatedList: TruckShipmentRecord[]) => {
+    setTruckShipments(updatedList);
+    SHEStorage.setTruckShipments(updatedList);
   };
 
   const handleUpdateFatigueTruckAlarms = (updatedList: TruckAlarmRecord[]) => {
@@ -447,6 +517,13 @@ export default function App() {
             <InvestigationReportView
               truckAlarms={truckAlarms}
               ivmsData={ivmsAlarms}
+            />
+          )}
+
+          {activeTab === 'truck_shipment' && (
+            <TruckShipmentView
+              shipments={truckShipments}
+              onUpdateShipments={handleUpdateTruckShipments}
             />
           )}
 

@@ -350,6 +350,28 @@ export interface InvestigationReport {
   notes?: string;
 }
 
+export interface TruckShipmentRecord {
+  id: string;
+  shipmentNo: string;
+  date: string; // YYYY-MM-DD
+  month: string; // YYYY-MM or JAN, FEB...
+  year: number;
+  monthNo: number;
+  contractGroup: string;
+  plate: string;
+  trailerPlate?: string;
+  driverName: string;
+  origin: string;
+  destination: string;
+  productType?: string;
+  tripCount: number;
+  distanceKm?: number;
+  fuelUsedLiters?: number;
+  status: 'เสร็จสิ้น' | 'กำลังขนส่ง' | 'รอดำเนินการ' | 'ยกเลิก';
+  importedAt?: string;
+  notes?: string;
+}
+
 export interface ImportLogEntry {
   id: string;
   timestamp: string; // ISO date-time or formatted string

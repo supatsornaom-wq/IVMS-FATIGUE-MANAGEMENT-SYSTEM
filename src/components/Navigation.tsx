@@ -5,6 +5,7 @@ import {
   FileCheck2,
   ClipboardCheck,
   Truck,
+  Route,
   ChevronLeft,
   ChevronRight,
   ShieldCheck,
@@ -19,6 +20,7 @@ export type TabType =
   | 'vehicle_fleet'
   | 'truck_stats'
   | 'investigation_report'
+  | 'truck_shipment'
   | 'fatigue_dashboard'
   | 'fatigue_records'
   | 'fatigue_vehicle_fleet'
@@ -76,6 +78,12 @@ export const Navigation: React.FC<NavigationProps> = ({
       label: '4. รายงานผลการสอบสวน',
       shortLabel: '4. รายงานการสอบสวน',
       icon: ClipboardCheck,
+    },
+    {
+      id: 'truck_shipment' as TabType,
+      label: '5. Truck Shipment',
+      shortLabel: '5. Truck Shipment',
+      icon: Route,
     },
   ];
 

@@ -233,7 +233,7 @@ export const InvestigationReportView: React.FC<InvestigationReportViewProps> = (
     { value: '12', label: 'ธันวาคม (Dec)' },
   ];
 
-  // Aggregate Top 5 Plates per Event & Contract Group from TruckAlarms
+  // Aggregate Top 5 Plates per Event & Contract Group from TruckAlarms and IVMS Data
   const top5DataByEventAndGroup = useMemo(() => {
     // Structure: map[group][event] -> array of { plate, driverName, alarmType, totalAlarm }
     const plateAggMap: {
@@ -249,11 +249,23 @@ export const InvestigationReportView: React.FC<InvestigationReportViewProps> = (
       };
     } = {};
 
-    truckAlarms.forEach((item) => {
+    // Combine records from both truckAlarms (Topic 3) and ivmsData (Topic 1 with plate)
+    const allRecords = [
+      ...truckAlarms,
+      ...ivmsData.filter((r) => r.plate && r.plate !== '-' && r.plate !== 'ALL'),
+    ];
+
+    const normalizeYr = (yr: any): number => {
+      const n = Number(yr) || 2026;
+      return n > 2500 ? n - 543 : n;
+    };
+
+    allRecords.forEach((item) => {
       // 1. Year Filter Check (พ.ศ. / ค.ศ. Dropdown)
       if (selectedYear !== 'ALL') {
-        const itemYear = Number(item.year) || 2026;
-        if (itemYear !== Number(selectedYear)) return;
+        const itemYear = normalizeYr(item.year);
+        const filterYear = normalizeYr(selectedYear);
+        if (itemYear !== filterYear) return;
       }
 
       // 2. Month Filter Check (1 - 12 Dropdown)
@@ -264,12 +276,12 @@ export const InvestigationReportView: React.FC<InvestigationReportViewProps> = (
 
       // 3. Custom Date Range Check (if user selected startDate or endDate)
       if (startDate || endDate) {
-        const itemDateStr = (item as any).date || (item as any).incidentDate;
+        const itemDateStr = (item as any).date || (item as any).incidentDate || (item as any).eventDate;
         if (itemDateStr) {
           if (startDate && itemDateStr < startDate) return;
           if (endDate && itemDateStr > endDate) return;
         } else {
-          const itemYear = Number(item.year) || 2026;
+          const itemYear = normalizeYr(item.year);
           const itemMonth = Number(item.monthNo) || 1;
           const itemMonthKey = `${itemYear}-${String(itemMonth).padStart(2, '0')}`;
           const startMonthKey = startDate ? startDate.substring(0, 7) : '2000-01';
@@ -281,21 +293,29 @@ export const InvestigationReportView: React.FC<InvestigationReportViewProps> = (
       const group = item.contractGroup || 'COD-CLEAN/FUEL-SOUTH';
       const eventName = item.event || 'อื่นๆ';
       const plate = item.plate;
-      if (!plate) return;
+      if (!plate || plate === '-' || plate === 'ALL') return;
 
       if (!plateAggMap[group]) plateAggMap[group] = {};
       if (!plateAggMap[group][eventName]) plateAggMap[group][eventName] = {};
 
+      const currentDriver = item.driverName && item.driverName !== 'ไม่ระบุชื่อ พขร.' && item.driverName !== '-'
+        ? item.driverName
+        : 'พนักงานขับรถ';
+
       if (!plateAggMap[group][eventName][plate]) {
         plateAggMap[group][eventName][plate] = {
           plate,
-          driverName: item.driverName || 'พนักงานขับรถ',
+          driverName: currentDriver,
           alarmType: item.alarmType || 'Safety alarm',
           totalAlarm: 0,
         };
+      } else {
+        if (currentDriver !== 'พนักงานขับรถ' && plateAggMap[group][eventName][plate].driverName === 'พนักงานขับรถ') {
+          plateAggMap[group][eventName][plate].driverName = currentDriver;
+        }
       }
 
-      plateAggMap[group][eventName][plate].totalAlarm += item.totalAlarm || 0;
+      plateAggMap[group][eventName][plate].totalAlarm += (Number(item.totalAlarm) || 1);
     });
 
     // Process into sorted arrays
@@ -337,7 +357,7 @@ export const InvestigationReportView: React.FC<InvestigationReportViewProps> = (
     });
 
     return result;
-  }, [truckAlarms, selectedGroup, selectedEventFilter, selectedYear, selectedMonth, startDate, endDate]);
+  }, [truckAlarms, ivmsData, selectedGroup, selectedEventFilter, selectedYear, selectedMonth, startDate, endDate]);
 
   // Open Preview Modal
   const handleOpenPreview = (report: InvestigationReport) => {

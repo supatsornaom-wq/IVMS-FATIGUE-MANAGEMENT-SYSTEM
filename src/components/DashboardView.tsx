@@ -400,11 +400,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     { name: typeKey3, value: safetyAlarmsCount, color: '#10b981' },
   ];
 
-  // Chart 1: Monthly Stacked Bar Chart (JAN - DEC) by Alarm Type
+  // Chart 1: Monthly Stacked Bar Chart (JAN - DEC) by Alarm Type (using Section 1 Ivms dataset)
   const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+  // Full year IVMS dataset for 12-month trend charts (filtered by year, contract, type, event)
+  const fullYearIvms = useMemo(() => {
+    return allIvmsData.filter((item) => {
+      const matchYear = filterYear === 0 || item.year === filterYear;
+      const matchContract = filterContractGroup === 'ALL' || item.contractGroup === filterContractGroup;
+      const matchType = filterAlarmType === 'ALL' || item.alarmType === filterAlarmType;
+      const matchEvent = filterEvent === 'ALL' || item.event === filterEvent;
+      return matchYear && matchContract && matchType && matchEvent;
+    });
+  }, [allIvmsData, filterYear, filterContractGroup, filterAlarmType, filterEvent]);
+
+  // Set of months that actually have recorded data in Topic 1 dataset
+  const monthsWithIvmsData = useMemo(() => {
+    const set = new Set<string>();
+    fullYearIvms.forEach((item) => {
+      if (item.month && item.totalAlarm > 0) {
+        set.add(String(item.month).toUpperCase().trim());
+      }
+    });
+    return set;
+  }, [fullYearIvms]);
+
   const monthlyTypeStackedData = useMemo(() => {
     return MONTHS.map((m) => {
-      const monthItems = filteredIvms.filter((i) => i.month === m);
+      const monthItems = fullYearIvms.filter((i) => i.month === m);
       const val1 = monthItems
         .filter((i) => i.alarmType === typeKey1 || (systemName === 'FATIGUE' && i.alarmType === 'Abnormal alarm'))
         .reduce((sum, i) => sum + i.totalAlarm, 0);
@@ -423,16 +446,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         .filter((i) => i.alarmType === typeKey3 || (systemName === 'FATIGUE' && i.alarmType === 'Safety alarm'))
         .reduce((sum, i) => sum + i.totalAlarm, 0);
 
+      const totalVal = val1 + val2 + val3 + val4;
+
       return {
         month: m,
         [typeKey1]: val1,
         [typeKey2]: val2,
         'FATIGUE ไม่พร้อมใช้งาน': val4,
         [typeKey3]: val3,
-        Total: val1 + val2 + val3 + val4,
+        Total: totalVal,
+        hasData: monthsWithIvmsData.has(m) || totalVal > 0,
       };
     });
-  }, [filteredIvms, typeKey1, typeKey2, typeKey3, systemName]);
+  }, [fullYearIvms, typeKey1, typeKey2, typeKey3, systemName, monthsWithIvmsData]);
 
   // Chart 2: Grouped Bar Chart comparing Contract Groups (COD-CLEAN/FUEL-SOUTH, STO/COD-AVIA-SOUTH, Total) across 3 selected months
   const formatMonthKey = (mCode: string, year: number) => {
@@ -538,22 +564,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return Object.values(plateMap)
       .filter((item) => item.count > 0)
       .sort((a, b) => b.count - a.count)
-      .slice(0, 10); // Top 10 License Plates
+      .slice(0, 10)
+      .map((item) => ({
+        ...item,
+        displayLabel: item.plate,
+      }));
   }, [allTruckAlarms, filterYear, filterContractGroup, filterAlarmType, filterMonth, filterEvent]);
 
-  // Chart 4: % MoM Change (Month over Month percentage change)
+  // Chart 4: % MoM Change (Month over Month percentage change calculated from Section 1 dataset)
   const momChangeData = useMemo(() => {
-    const list: { month: string; percentChange: number }[] = [];
-    let prevTotal = 0;
+    const list: { month: string; percentChange: number; hasData: boolean }[] = [];
+    let prevTotal: number | null = null;
+    let isFirstRecordedMonth = true;
 
-    monthlyTypeStackedData.forEach((mItem, index) => {
-      if (index === 0) {
-        list.push({ month: mItem.month, percentChange: 0 });
+    monthlyTypeStackedData.forEach((mItem) => {
+      if (!mItem.hasData) {
+        list.push({ month: mItem.month, percentChange: 0, hasData: false });
       } else {
-        const change = prevTotal > 0 ? ((mItem.Total - prevTotal) / prevTotal) * 100 : 0;
-        list.push({ month: mItem.month, percentChange: Number(change.toFixed(2)) });
+        if (isFirstRecordedMonth || prevTotal === null) {
+          list.push({ month: mItem.month, percentChange: 0, hasData: true });
+          isFirstRecordedMonth = false;
+        } else {
+          const change = prevTotal > 0 ? ((mItem.Total - prevTotal) / prevTotal) * 100 : 0;
+          list.push({ month: mItem.month, percentChange: Number(change.toFixed(2)), hasData: true });
+        }
+        prevTotal = mItem.Total;
       }
-      prevTotal = mItem.Total;
     });
 
     return list;
@@ -661,13 +697,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       const eventsList = Array.from(uniqueEventsSet);
 
       const data = Object.keys(plateMap)
-        .map((plate) => ({
-          plate,
-          driverName: plateMap[plate].driverName || '-',
-          contractGroup: plateMap[plate].contractGroup || '-',
-          totalCombined: plateMap[plate].totalCombined,
-          ...plateMap[plate].events,
-        }))
+        .map((plate) => {
+          const cg = plateMap[plate].contractGroup || '-';
+          return {
+            plate,
+            displayLabel: plate,
+            driverName: plateMap[plate].driverName || '-',
+            contractGroup: cg,
+            totalCombined: plateMap[plate].totalCombined,
+            ...plateMap[plate].events,
+          };
+        })
         .filter((item) => item.totalCombined > 0)
         .sort((a, b) => b.totalCombined - a.totalCombined)
         .slice(0, 10);
@@ -1464,7 +1504,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <XAxis
                           dataKey="plate"
                           stroke="#475569"
-                          fontSize={11}
+                          fontSize={10.5}
                           fontWeight="bold"
                           interval={0}
                           angle={-25}
@@ -1556,18 +1596,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <YAxis stroke="#334155" fontSize={11} fontWeight="bold" unit="%" />
                   <Tooltip
                     contentStyle={{ backgroundColor: '#ffffff', borderColor: '#cbd5e1', borderRadius: '8px', color: '#0f172a', fontWeight: 'bold' }}
-                    formatter={(val: any) => [`${val}%`, 'เปลี่ยนแปลงจากเดือนก่อน']}
+                    formatter={(val: any, _name: any, item: any) => {
+                      if (!item?.payload?.hasData) return ['ไม่มีข้อมูลบันทึก', 'สถานะ'];
+                      return [`${val}%`, 'เปลี่ยนแปลงจากเดือนก่อน'];
+                    }}
                   />
                   <Bar dataKey="percentChange" radius={[3, 3, 0, 0]}>
                     <LabelList
                       dataKey="percentChange"
                       content={(props: any) => {
-                        const { x, y, width, height, value } = props;
+                        const { x, y, width, height, value, index } = props;
                         if (value === undefined || value === null) return null;
+                        const entry = momChangeData[index];
+                        if (!entry || !entry.hasData) return null;
+
                         const numVal = Number(value);
                         const isPositive = numVal >= 0;
                         const labelY = isPositive ? y - 8 : y + height + 15;
-                        const textColor = isPositive ? '#b91c1c' : '#047857';
+                        const textColor = numVal === 0 ? '#475569' : isPositive ? '#b91c1c' : '#047857';
                         return (
                           <text
                             x={x + width / 2}
@@ -1585,9 +1631,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         );
                       }}
                     />
-                    {momChangeData.map((entry, index) => (
-                      <Cell key={`mom-${index}`} fill={entry.percentChange >= 0 ? '#e11d48' : '#10b981'} />
-                    ))}
+                    {momChangeData.map((entry, index) => {
+                      if (!entry.hasData) {
+                        return <Cell key={`mom-${index}`} fill="transparent" />;
+                      }
+                      if (entry.percentChange === 0) {
+                        return <Cell key={`mom-${index}`} fill="#94a3b8" />;
+                      }
+                      return (
+                        <Cell key={`mom-${index}`} fill={entry.percentChange > 0 ? '#e11d48' : '#10b981'} />
+                      );
+                    })}
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
@@ -1719,7 +1773,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       Alarm by truck ({typeKey3}) - รายทะเบียนรถ
                     </h3>
                     <p className="text-[11px] text-slate-600 font-medium mt-0.5">
-                      เปรียบเทียบสถิติและประเภท Event รายทะเบียน ({compMonthA} & {compMonthB} {compYear !== 0 ? compYear : 'รวมทุกปี'})
+                      เปรียบเทียบสถิติและประเภท Event รายทะเบียน ({compMonthA} & {compMonthB} {compYear !== 0 ? compYear : 'รวมทุกปี'}) {compFleet !== 'ALL' ? `• สัญญา: ${compFleet}` : '• รวมทุกสัญญา'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -1864,7 +1918,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       Alarm by truck ({typeKey2}) - รายทะเบียนรถ
                     </h3>
                     <p className="text-[11px] text-slate-600 font-medium mt-0.5">
-                      เปรียบเทียบสถิติและประเภท Event รายทะเบียน ({compMonthA} & {compMonthB} {compYear !== 0 ? compYear : 'รวมทุกปี'})
+                      เปรียบเทียบสถิติและประเภท Event รายทะเบียน ({compMonthA} & {compMonthB} {compYear !== 0 ? compYear : 'รวมทุกปี'}) {compFleet !== 'ALL' ? `• สัญญา: ${compFleet}` : '• รวมทุกสัญญา'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -2009,7 +2063,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       Alarm by truck ({typeKey1}) - รายทะเบียนรถ
                     </h3>
                     <p className="text-[11px] text-slate-600 font-medium mt-0.5">
-                      เปรียบเทียบสถิติและประเภท Event รายทะเบียน ({compMonthA} & {compMonthB} {compYear !== 0 ? compYear : 'รวมทุกปี'})
+                      เปรียบเทียบสถิติและประเภท Event รายทะเบียน ({compMonthA} & {compMonthB} {compYear !== 0 ? compYear : 'รวมทุกปี'}) {compFleet !== 'ALL' ? `• สัญญา: ${compFleet}` : '• รวมทุกสัญญา'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">

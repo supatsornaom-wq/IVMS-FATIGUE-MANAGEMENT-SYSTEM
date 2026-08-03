@@ -134,11 +134,19 @@ export function parseExcelMatrix(workbook: XLSX.WorkBook, systemName: 'IVMS' | '
           str.includes('เวลาเกิดเหตุ') ||
           str.includes('occurred date') ||
           str.includes('start time') ||
+          str.includes('วันที่') ||
+          str.includes('วัน/เวลา') ||
+          str.includes('วันเวลา') ||
+          str.includes('วัน/เดือน/ปี') ||
+          str.includes('เดือน/ปี') ||
+          str.includes('เดือน/ ปี') ||
+          str.includes('month/year') ||
           str === 'date' ||
           str === 'datetime' ||
           str === 'time'
         ) {
           currentMap.eventDate = colIdx;
+          keywordHits++;
         }
         // 2. Alarm Type
         else if (
@@ -269,6 +277,9 @@ export function parseExcelMatrix(workbook: XLSX.WorkBook, systemName: 'IVMS' | '
           str.includes('อาการง่วง') ||
           str.includes('การเสียสมาธิ') ||
           str.includes('สภาวะกล้อง') ||
+          str.includes('หมวด/หัวข้อ') ||
+          str.includes('หัวข้อ') ||
+          (str.includes('หมวด') && !str.includes('หมวดหมู่')) ||
           str === 'sub-type' ||
           str === 'subtype' ||
           str === 'sub_type' ||
@@ -352,7 +363,7 @@ export function parseExcelMatrix(workbook: XLSX.WorkBook, systemName: 'IVMS' | '
       if (!rowStr || rowStr.includes('รวมทั้งสิ้น') || rowStr.includes('Total') || rowStr.startsWith('หมายเหตุ')) continue;
 
       let rawEv = colMap.event !== undefined ? row[colMap.event] : undefined;
-      let rawPlate = colMap.plate !== undefined ? row[colMap.plate] : undefined;
+      let rawPlate = colMap.plate !== undefined ? row[colMap.plate] : row[1];
       let rawDriver = colMap.driver !== undefined ? row[colMap.driver] : undefined;
       let rawTitle = colMap.title !== undefined ? row[colMap.title] : undefined;
       let rawFirst = colMap.firstName !== undefined ? row[colMap.firstName] : undefined;
@@ -391,18 +402,26 @@ export function parseExcelMatrix(workbook: XLSX.WorkBook, systemName: 'IVMS' | '
 
       // Scan row for vehicle plate if missing or invalid
       if (plateVal === '-' || /^\d{1,3}$/.test(String(rawPlate || '').trim())) {
-        row.forEach((val) => {
-          const vStr = String(val || '').trim();
-          if (!vStr || isExcludedAlarmEvent(vStr)) return;
-          if (
-            vStr.match(/^[ก-ฮ]{1,2}\.?\s?\d{2}-\d{4}$/) ||
-            vStr.match(/^\d{2}-\d{4}$/) ||
-            vStr.match(/^70-\d{4}$/) ||
-            vStr.match(/^[ก-ฮ]{1,2}\.?\s?\d{3,4}$/)
-          ) {
-            plateVal = normalizeVehiclePlate(vStr);
+        // Priority 1: Check Column B (index 1)
+        if (row[1] !== undefined) {
+          const bNorm = normalizeVehiclePlate(row[1]);
+          if (bNorm !== '-') {
+            plateVal = bNorm;
           }
-        });
+        }
+        // Priority 2: Check all cells in row
+        if (plateVal === '-') {
+          for (let cIdx = 0; cIdx < row.length; cIdx++) {
+            const val = row[cIdx];
+            const vStr = String(val || '').trim();
+            if (!vStr || isExcludedAlarmEvent(vStr)) continue;
+            const pNorm = normalizeVehiclePlate(vStr);
+            if (pNorm !== '-') {
+              plateVal = pNorm;
+              break;
+            }
+          }
+        }
       }
 
       // Scan row for driver name if missing or '-'

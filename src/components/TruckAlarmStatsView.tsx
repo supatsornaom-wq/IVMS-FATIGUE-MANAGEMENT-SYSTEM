@@ -32,7 +32,7 @@ import {
   MapPin,
   ExternalLink,
   Copy,
-  Map,
+  Map as MapIcon,
   Navigation,
   Eye,
   Calendar,
@@ -52,6 +52,7 @@ import {
   normalizeVehiclePlate,
   normalizeMonthNameAndNo,
   normalizeYearValue,
+  formatRawDateToDdMmYyyy,
   inferMissingDriverNamesPass,
   generateLocationHotspotsForAlarms,
   SAFETY_ALARM_EVENTS,
@@ -121,6 +122,220 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
   const [editingRecord, setEditingRecord] = useState<TruckAlarmRecord | null>(null);
   const [deletingRecordId, setDeletingRecordId] = useState<string | null>(null);
 
+  // Trip Count ("จำนวนเที่ยววิ่ง") Management States
+  const [isTripModalOpen, setIsTripModalOpen] = useState<boolean>(false);
+  const [tripTab, setTripTab] = useState<'single' | 'batch'>('batch');
+  const [tripSingleForm, setTripSingleForm] = useState({
+    contractGroup: 'COD-CLEAN/FUEL-SOUTH',
+    plate: 'นศ.70-4136',
+    driverName: 'นายสุนทร มีสุข',
+    year: 2026,
+    monthNo: 1,
+    tripCount: 1,
+  });
+  const [tripBatchGroup, setTripBatchGroup] = useState<string>('COD-CLEAN/FUEL-SOUTH');
+  const [tripBatchYear, setTripBatchYear] = useState<number>(2026);
+  const [tripBatchMonthNo, setTripBatchMonthNo] = useState<number>(1);
+  const [batchTruckRows, setBatchTruckRows] = useState<Array<{ plate: string; driverName: string; tripCount: number }>>([]);
+  const [tripBatchSearch, setTripBatchSearch] = useState<string>('');
+
+  // Auto populate batch trucks when group/year/monthNo changes
+  const populateBatchTrucks = React.useCallback(
+    (group: string, yr: number, mNo: number) => {
+      const fleetList = systemName === 'FATIGUE' ? SHEStorage.getFatigueVehicleFleet() : SHEStorage.getVehicleFleet();
+      const setOfPlates = new Set<string>();
+      const rows: Array<{ plate: string; driverName: string; tripCount: number }> = [];
+
+      // 1. From fleet
+      fleetList.forEach((v) => {
+        if (!v.plate || v.plate === '-') return;
+        const normFleetGrp = normalizeContractGroup(v.contractGroup || '');
+        const normTargetGrp = normalizeContractGroup(group);
+        if (normFleetGrp === normTargetGrp || group === 'ALL') {
+          if (!setOfPlates.has(v.plate)) {
+            setOfPlates.add(v.plate);
+            const existing = truckAlarms.find(
+              (r) =>
+                r.plate === v.plate &&
+                normalizeContractGroup(r.contractGroup) === normTargetGrp &&
+                r.year === yr &&
+                r.monthNo === mNo &&
+                (r.event === 'จำนวนเที่ยววิ่ง' || r.event.includes('เที่ยววิ่ง'))
+            );
+            rows.push({
+              plate: v.plate,
+              driverName: v.driverName || 'พขร.ประจำรถ',
+              tripCount: existing ? existing.totalAlarm : 0,
+            });
+          }
+        }
+      });
+
+      // 2. From truckAlarms records
+      truckAlarms.forEach((rec) => {
+        if (!rec.plate || rec.plate === '-') return;
+        const normRecGrp = normalizeContractGroup(rec.contractGroup || '');
+        const normTargetGrp = normalizeContractGroup(group);
+        if (normRecGrp === normTargetGrp) {
+          if (!setOfPlates.has(rec.plate)) {
+            setOfPlates.add(rec.plate);
+            const existing = truckAlarms.find(
+              (r) =>
+                r.plate === rec.plate &&
+                normalizeContractGroup(r.contractGroup) === normTargetGrp &&
+                r.year === yr &&
+                r.monthNo === mNo &&
+                (r.event === 'จำนวนเที่ยววิ่ง' || r.event.includes('เที่ยววิ่ง'))
+            );
+            rows.push({
+              plate: rec.plate,
+              driverName: rec.driverName || 'พขร.ประจำรถ',
+              tripCount: existing ? existing.totalAlarm : 0,
+            });
+          }
+        }
+      });
+
+      // Sort by plate
+      rows.sort((a, b) => a.plate.localeCompare(b.plate, 'th'));
+      setBatchTruckRows(rows);
+    },
+    [truckAlarms, systemName]
+  );
+
+  React.useEffect(() => {
+    if (isTripModalOpen && tripTab === 'batch') {
+      populateBatchTrucks(tripBatchGroup, tripBatchYear, tripBatchMonthNo);
+    }
+  }, [isTripModalOpen, tripTab, tripBatchGroup, tripBatchYear, tripBatchMonthNo, populateBatchTrucks]);
+
+  const handleOpenTripModal = () => {
+    setIsTripModalOpen(true);
+    setTripTab('batch');
+    setTripBatchGroup(filterFleet !== 'ALL' ? filterFleet : 'COD-CLEAN/FUEL-SOUTH');
+    setTripBatchYear(filterYear !== 0 ? filterYear : 2026);
+    setTripBatchMonthNo(filterMonth !== 'ALL' && MONTH_SHORT_MAP[filterMonth] ? MONTH_SHORT_MAP[filterMonth] : 1);
+  };
+
+  const handleSaveSingleTrip = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tripSingleForm.plate) return;
+    const selectedMonthObj = MONTH_NAMES.find((m) => m.no === tripSingleForm.monthNo) || MONTH_NAMES[0];
+    const newTimestampStr = getFormattedTimestampStr();
+
+    const existingRecIdx = truckAlarms.findIndex(
+      (r) =>
+        r.plate === tripSingleForm.plate.trim() &&
+        normalizeContractGroup(r.contractGroup) === normalizeContractGroup(tripSingleForm.contractGroup) &&
+        r.year === Number(tripSingleForm.year) &&
+        r.monthNo === selectedMonthObj.no &&
+        (r.event === 'จำนวนเที่ยววิ่ง' || r.event.includes('เที่ยววิ่ง'))
+    );
+
+    let updated: TruckAlarmRecord[];
+    if (existingRecIdx >= 0) {
+      updated = [...truckAlarms];
+      updated[existingRecIdx] = {
+        ...updated[existingRecIdx],
+        totalAlarm: Number(tripSingleForm.tripCount),
+        importedAt: newTimestampStr,
+      };
+    } else {
+      const newRec: TruckAlarmRecord = {
+        id: `TAR-TRIP-${Date.now()}`,
+        plate: tripSingleForm.plate.trim(),
+        driverName: tripSingleForm.driverName.trim() || 'พขร.ประจำรถ',
+        contractGroup: tripSingleForm.contractGroup,
+        year: Number(tripSingleForm.year),
+        monthNo: selectedMonthObj.no,
+        month: selectedMonthObj.short,
+        alarmType: 'Safety alarm',
+        event: 'จำนวนเที่ยววิ่ง',
+        totalAlarm: Number(tripSingleForm.tripCount),
+        importedAt: newTimestampStr,
+      };
+      updated = [newRec, ...truckAlarms];
+    }
+
+    onUpdateTruckAlarms(updated);
+    if (systemName === 'FATIGUE') {
+      SHEStorage.setFatigueTruckAlarms(updated);
+    } else {
+      SHEStorage.setTruckAlarms(updated);
+    }
+    onUpdateLastUpdated(newTimestampStr);
+    SHEStorage.addImportLog({
+      systemName: systemName as any,
+      moduleName: 'บันทึกเที่ยววิ่งประจำเดือน',
+      fileName: 'บันทึกเที่ยววิ่งด้วยตนเอง',
+      recordCount: 1,
+      status: 'SUCCESS',
+      details: `บันทึกเที่ยววิ่งรถ ${tripSingleForm.plate} สัญญา ${tripSingleForm.contractGroup}: ${tripSingleForm.tripCount} เที่ยว (${selectedMonthObj.short}/${tripSingleForm.year})`,
+    });
+    setIsTripModalOpen(false);
+  };
+
+  const handleSaveBatchTrips = () => {
+    const selectedMonthObj = MONTH_NAMES.find((m) => m.no === tripBatchMonthNo) || MONTH_NAMES[0];
+    const newTimestampStr = getFormattedTimestampStr();
+
+    let updatedList = [...truckAlarms];
+    let savedCount = 0;
+
+    batchTruckRows.forEach((row) => {
+      if (row.tripCount < 0) return;
+      const existingIdx = updatedList.findIndex(
+        (r) =>
+          r.plate === row.plate &&
+          normalizeContractGroup(r.contractGroup) === normalizeContractGroup(tripBatchGroup) &&
+          r.year === Number(tripBatchYear) &&
+          r.monthNo === selectedMonthObj.no &&
+          (r.event === 'จำนวนเที่ยววิ่ง' || r.event.includes('เที่ยววิ่ง'))
+      );
+
+      if (existingIdx >= 0) {
+        updatedList[existingIdx] = {
+          ...updatedList[existingIdx],
+          totalAlarm: Number(row.tripCount),
+          importedAt: newTimestampStr,
+        };
+        savedCount++;
+      } else if (row.tripCount > 0) {
+        updatedList.unshift({
+          id: `TAR-TRIP-BATCH-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+          plate: row.plate,
+          driverName: row.driverName || 'พขร.ประจำรถ',
+          contractGroup: tripBatchGroup,
+          year: Number(tripBatchYear),
+          monthNo: selectedMonthObj.no,
+          month: selectedMonthObj.short,
+          alarmType: 'Safety alarm',
+          event: 'จำนวนเที่ยววิ่ง',
+          totalAlarm: Number(row.tripCount),
+          importedAt: newTimestampStr,
+        });
+        savedCount++;
+      }
+    });
+
+    onUpdateTruckAlarms(updatedList);
+    if (systemName === 'FATIGUE') {
+      SHEStorage.setFatigueTruckAlarms(updatedList);
+    } else {
+      SHEStorage.setTruckAlarms(updatedList);
+    }
+    onUpdateLastUpdated(newTimestampStr);
+    SHEStorage.addImportLog({
+      systemName: systemName as any,
+      moduleName: 'บันทึกเที่ยววิ่งแบบกลุ่ม',
+      fileName: 'บันทึกเที่ยววิ่งประจำเดือน',
+      recordCount: savedCount,
+      status: 'SUCCESS',
+      details: `อัปเดตเที่ยววิ่งกลุ่มสัญญา ${tripBatchGroup} จำนวน ${savedCount} คัน ประจำเดือน ${selectedMonthObj.short}/${tripBatchYear}`,
+    });
+    setIsTripModalOpen(false);
+  };
+
   // Bulk Selection & Delete States
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isBulkDeleteModalOpen, setIsBulkDeleteModalOpen] = useState<boolean>(false);
@@ -144,10 +359,23 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
   const [importTab, setImportTab] = useState<'file' | 'text'>('file');
   const [importMode, setImportMode] = useState<'topic' | 'auto'>('topic');
   const [selectedGroup, setSelectedGroup] = useState<'Safety alarm' | 'Abnormal alarm' | 'Checking alarm'>('Safety alarm');
-  const [selectedSubTopic, setSelectedSubTopic] = useState<string>(SAFETY_ALARM_EVENTS[0]);
+  const [selectedSubTopic, setSelectedSubTopic] = useState<string>(
+    systemName === 'FATIGUE' ? FATIGUE_ALARM_EVENTS[0] : SAFETY_ALARM_EVENTS[0]
+  );
   const [importStartDate, setImportStartDate] = useState<string>('2026-06-01');
   const [importEndDate, setImportEndDate] = useState<string>('2026-07-25');
   const [importTime, setImportTime] = useState<string>('14:30');
+
+  // Auto set default group and subtopic when systemName changes
+  React.useEffect(() => {
+    if (systemName === 'FATIGUE') {
+      setSelectedGroup('Safety alarm');
+      setSelectedSubTopic(FATIGUE_ALARM_EVENTS[0]);
+    } else {
+      setSelectedGroup('Safety alarm');
+      setSelectedSubTopic(SAFETY_ALARM_EVENTS[0]);
+    }
+  }, [systemName]);
 
   // Formatter for importedAt timestamp string with date range
   const getFormattedTimestampStr = () => {
@@ -266,28 +494,42 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
       const rawGroup = r.contractGroup || r.contract || r.group || r['กลุ่มสัญญา'] || r['Contract group'] || r['สัญญา'] || r['Contract'] || r['Group'] || r['สายงาน'] || r['ศูนย์'] || r.sheetName;
       const contractGroup = normalizeContractGroup(String(rawGroup || ''), `${r.sheetName || ''} ${plate} ${driverNameNormalized}`);
 
-      const rawDate = r.date || r.incidentDate || r.dateTime || r.timestamp || r['วันที่'] || r['วันเวลา'] || r['วัน/เวลา'] || r['Date'] || r['DateTime'] || r['Date/Time'] || r['Timestamp'] || r['เวลาเกิดเหตุ'] || r['เวลาเกิด'] || r['เวลา'] || '';
-      let mInfo = normalizeMonthNameAndNo(r.monthNo || r['Month No.'] || r['MonthNo'] || r.month || r['Month'] || r['เดือน'] || rawDate);
-      if ((!r.month && !r['เดือน'] && !r.monthNo && !rawDate) && (importEndDate || importStartDate)) {
-        mInfo = normalizeMonthNameAndNo(importEndDate || importStartDate);
-      }
+      const rawDate = r.eventDate || r.date || r.incidentDate || r.dateTime || r.timestamp || r['วันที่'] || r['วันเวลา'] || r['วัน/เวลา'] || r['วัน/เดือน/ปี'] || r['เดือน/ปี'] || r['เดือน/ ปี'] || r['Month/Year'] || r['Date'] || r['DateTime'] || r['Date/Time'] || r['Timestamp'] || r['เวลาเกิดเหตุ'] || r['เวลาเกิด'] || r['เวลา'] || r['เดือน'] || r['Month'] || '';
+      const fileContext = r.sheetName || r.fileName || uploadedFileName || importEndDate || importStartDate || '';
+      const rawMonthInput = r.monthNo || r['Month No.'] || r['MonthNo'] || r.month || r['Month'] || r['เดือน'] || r['เดือน/ปี'] || rawDate;
+      let mInfo = normalizeMonthNameAndNo(rawMonthInput, fileContext);
 
-      const year = normalizeYearValue(r.year || r['YEAR'] || r['Year'] || r['ปี'] || rawDate || importEndDate || importStartDate || 2026);
-      const totalAlarm = Number(r.totalAlarm || r['Total alarm'] || r['จำนวนครั้ง'] || r['Count'] || r['จำนวน'] || 1);
+      const year = normalizeYearValue(r.year || r['YEAR'] || r['Year'] || r['ปี'] || r['เดือน/ปี'] || rawDate, fileContext);
+      const totalAlarm = (r.eventId || r.eventDate || r.lat || r.lng)
+        ? 1
+        : (Number(r.totalAlarm || r['Total alarm'] || r['จำนวนครั้ง'] || r['Count'] || r['จำนวน']) > 0
+          ? Number(r.totalAlarm || r['Total alarm'] || r['จำนวนครั้ง'] || r['Count'] || r['จำนวน'])
+          : 1);
 
-      let finalEvent = selectedSubTopic;
+      let finalEvent = selectedSubTopic || 'เหตุการณ์ทั่วไป';
       let finalType = selectedGroup;
 
       const rawEv = String(r.event || r['EVENT (เหตุการณ์)'] || r['EVENT'] || r['เหตุการณ์'] || r['รายการ'] || r['Alarm'] || r['เหตุเตือนภัย'] || '').trim();
 
-      if (importMode === 'auto') {
-        finalEvent = normalizeEventName(rawEv || 'เหตุการณ์ทั่วไป');
-        finalType = getAlarmTypeForEvent(finalEvent, systemName);
+      // Priority 1: Check if the document row/matrix column contains a specific event/topic name
+      if (rawEv && rawEv !== '-' && rawEv !== 'เหตุการณ์ทั่วไป' && rawEv !== 'ไม่ระบุ') {
+        const norm = normalizeEventName(rawEv);
+        if (norm && norm !== 'MDVR ไม่พร้อมใช้งาน' && norm !== 'เหตุการณ์ทั่วไป') {
+          finalEvent = norm;
+        } else {
+          finalEvent = selectedSubTopic || norm || 'เหตุการณ์ทั่วไป';
+        }
+      } else if (r.event && r.event !== '-' && r.event !== 'เหตุการณ์ทั่วไป') {
+        const norm = normalizeEventName(r.event);
+        if (norm) finalEvent = norm;
       } else {
-        // Topic mode: user explicitly chose the group/subtopic, but derive type from row's event if provided
-        finalEvent = rawEv ? normalizeEventName(rawEv) : selectedSubTopic;
-        finalType = rawEv ? getAlarmTypeForEvent(finalEvent, systemName) : selectedGroup;
+        finalEvent = selectedSubTopic || 'เหตุการณ์ทั่วไป';
       }
+
+      finalType = getAlarmTypeForEvent(finalEvent, systemName) || selectedGroup;
+
+      // Format date according to document (e.g. 26/07/2026)
+      const formattedDateStr = formatRawDateToDdMmYyyy(rawDate, mInfo.monthNo, year, mInfo.month);
 
       return {
         id: `TAR-PREV-${Date.now()}-${idx}`,
@@ -295,6 +537,7 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
           const rawEventId = r.eventId || r.event_id || r['Event ID'] || r['EventID'] || r['ID'] || r['ID เหตุการณ์'] || r['เลขที่ Event ID'] || r['EventId'] || r['ID_EVENT'] || r['Event_ID'] || r['Incident ID'] || r['เลขที่'];
           return rawEventId !== undefined && rawEventId !== null && String(rawEventId).trim() !== '' && String(rawEventId).trim() !== '-' ? String(rawEventId).trim() : undefined;
         })(),
+        eventDate: formattedDateStr,
         plate,
         driverName: driverNameNormalized,
         contractGroup,
@@ -311,11 +554,53 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
     // Run smart driver name inference pass across batch, vehicle fleet, and existing records
     const inferred = inferMissingDriverNamesPass(mapped, fleet, truckAlarms);
 
-    return inferred.map((item) => ({
-      ...item,
-      driverName: item.driverName && item.driverName !== '-' ? item.driverName : 'ไม่ระบุชื่อ พขร.',
-      plate: item.plate && item.plate !== '-' ? item.plate : 'ไม่ระบุทะเบียน',
-    }));
+    // Group records by vehicle plate (and event, month, year) to consolidate counts based on vehicle plate occurrences in document
+    const aggregatedMap = new Map<string, TruckAlarmRecord>();
+
+    inferred.forEach((item) => {
+      const p = item.plate && item.plate !== '-' ? normalizeVehiclePlate(item.plate) : 'ไม่ระบุทะเบียน';
+      const d = item.driverName && item.driverName !== '-' ? item.driverName : 'ไม่ระบุชื่อ พขร.';
+      const rawTargetEv = item.event && item.event !== 'เหตุการณ์ทั่วไป' ? item.event : (selectedSubTopic || 'เหตุการณ์ทั่วไป');
+      const normEv = normalizeEventName(rawTargetEv || 'เหตุการณ์ทั่วไป') || 'เหตุการณ์ทั่วไป';
+      const mInfo = normalizeMonthNameAndNo(item.month || item.monthNo || item.eventDate);
+      const mName = mInfo.month || 'ไม่ระบุเดือน';
+      const yVal = normalizeYearValue(item.year || item.eventDate || 2026);
+
+      const key = `${p}_${normEv}_${mName}_${yVal}`;
+      const itemAlarmCount = Math.max(1, Number(item.totalAlarm) || 1);
+
+      if (!aggregatedMap.has(key)) {
+        aggregatedMap.set(key, {
+          ...item,
+          plate: p,
+          driverName: d,
+          event: normEv,
+          month: mName,
+          monthNo: mInfo.monthNo,
+          year: yVal,
+          totalAlarm: itemAlarmCount,
+        });
+      } else {
+        const existing = aggregatedMap.get(key)!;
+        // Accumulate total alarm count accurately from document row occurrences / values
+        existing.totalAlarm += itemAlarmCount;
+
+        // Keep the more specific driver name if existing is default/generic
+        if ((existing.driverName === 'ไม่ระบุชื่อ พขร.' || existing.driverName === '-') && d !== 'ไม่ระบุชื่อ พขร.' && d !== '-') {
+          existing.driverName = d;
+        }
+        // Keep the more specific contract group if existing is generic
+        if ((existing.contractGroup === '-' || existing.contractGroup === 'General') && item.contractGroup && item.contractGroup !== '-') {
+          existing.contractGroup = item.contractGroup;
+        }
+        // Keep the more detailed eventDate (e.g. 19/07/2026 instead of 07/2026)
+        if (item.eventDate && item.eventDate.includes('/') && item.eventDate.length > (existing.eventDate || '').length) {
+          existing.eventDate = item.eventDate;
+        }
+      }
+    });
+
+    return Array.from(aggregatedMap.values());
   };
 
   // Handle File Input (Supports ALL file extensions: .xlsx, .csv, .pdf, .docx, .txt, .png, etc.)
@@ -415,35 +700,72 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
     }
 
     const newTimestampStr = getFormattedTimestampStr();
-
-    const existingSignatures = new Set(truckAlarms.map((r) => getStrictDeduplicationKey(r)));
-
     let addedCount = 0;
-    let duplicateCount = 0;
-    const finalNewRecords: TruckAlarmRecord[] = [];
+    let updatedCount = 0;
+
+    let currentList = [...truckAlarms];
 
     previewRecords.forEach((entry, idx) => {
-      const sig = getStrictDeduplicationKey(entry);
-      if (autoDeduplicate && existingSignatures.has(sig)) {
-        duplicateCount++;
-      } else {
-        existingSignatures.add(sig);
-        addedCount++;
-        finalNewRecords.push({
-          ...entry,
-          id: `TAR-IMP-${Date.now()}-${idx}`,
-          importedAt: newTimestampStr,
+      const normPlate = normalizeVehiclePlate(entry.plate);
+      const normEv = normalizeEventName(entry.event) || entry.event;
+      const entryCount = Number(entry.totalAlarm) || 1;
+
+      let matchIdx = -1;
+      if (autoDeduplicate) {
+        matchIdx = currentList.findIndex((r) => {
+          // If Event ID is present, deduplicate strictly by Event ID
+          if (entry.eventId && r.eventId) {
+            return String(r.eventId).trim().toUpperCase() === String(entry.eventId).trim().toUpperCase();
+          }
+
+          const rPlate = normalizeVehiclePlate(r.plate);
+          const rEv = normalizeEventName(r.event) || r.event;
+          return (
+            rPlate === normPlate &&
+            rEv === normEv &&
+            r.year === entry.year &&
+            r.monthNo === entry.monthNo
+          );
         });
+      }
+
+      if (matchIdx >= 0) {
+        // Record exists: UPDATE and ACCUMULATE count with new imported values
+        const existing = currentList[matchIdx];
+        currentList[matchIdx] = {
+          ...existing,
+          ...entry,
+          id: existing.id, // keep original ID
+          totalAlarm: (Number(existing.totalAlarm) || 0) + entryCount,
+          driverName:
+            entry.driverName && entry.driverName !== 'ไม่ระบุชื่อ พขร.' && entry.driverName !== '-'
+              ? entry.driverName
+              : existing.driverName,
+          contractGroup:
+            entry.contractGroup && entry.contractGroup !== '-' ? entry.contractGroup : existing.contractGroup,
+          importedAt: newTimestampStr,
+        };
+        updatedCount++;
+      } else {
+        // New record: ADD to list
+        const newRecord: TruckAlarmRecord = {
+          ...entry,
+          id: entry.id || `TAR-IMP-${Date.now()}-${idx}`,
+          totalAlarm: entryCount,
+          importedAt: newTimestampStr,
+        };
+        currentList = [newRecord, ...currentList];
+        addedCount++;
       }
     });
 
-    const updatedList = [...finalNewRecords, ...truckAlarms];
-    onUpdateTruckAlarms(updatedList);
+    onUpdateTruckAlarms(currentList);
     if (systemName === 'FATIGUE') {
-      SHEStorage.setFatigueTruckAlarms(updatedList);
+      SHEStorage.setFatigueTruckAlarms(currentList);
     } else {
-      SHEStorage.setTruckAlarms(updatedList);
+      SHEStorage.setTruckAlarms(currentList);
     }
+
     onUpdateLastUpdated(newTimestampStr);
     if (systemName === 'FATIGUE') {
       SHEStorage.setFatigueTruckAlarmsLastUpdated(newTimestampStr);
@@ -451,12 +773,14 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
       SHEStorage.setTruckAlarmsLastUpdated(newTimestampStr);
     }
 
-    // Reset filters to ensure newly imported records are visible in the table
+    // Reset filters to ensure newly imported records are visible in the table immediately
     setFilterFleet('ALL');
+    setFilterYear(0);
     setFilterMonth('ALL');
     setFilterPlate('ALL');
     setFilterAlarmType('ALL');
     setSearchQuery('');
+    setCurrentPage(1);
 
     // Record Import Log for Audit Trail
     SHEStorage.addImportLog({
@@ -465,9 +789,9 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
       fileName: uploadedFileName || 'ไฟล์ข้อมูลสถิติรายทะเบียน',
       recordCount: previewRecords.length,
       addedCount,
-      duplicateCount,
+      duplicateCount: updatedCount,
       status: 'SUCCESS',
-      details: `เพิ่มข้อมูลใหม่ ${addedCount} รายการ, ตัดข้อมูลซ้ำ ${duplicateCount} รายการ, ข้อมูลสะสมรวม ${updatedList.length} รายการ`,
+      details: `นำเข้าข้อมูลสำเร็จ: เพิ่มรายการใหม่ ${addedCount} รายการ, อัปเดตข้อมูลเดิม ${updatedCount} รายการ, รวมสะสม ${currentList.length} รายการ`,
     });
 
     setIsImportModalOpen(false);
@@ -714,9 +1038,13 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
       })
       .reduce((sum, r) => sum + (r.totalAlarm || 0), 0);
 
+    const totalTrips = filteredRecords
+      .filter((r) => r.event === 'จำนวนเที่ยววิ่ง' || r.event.includes('เที่ยววิ่ง'))
+      .reduce((sum, r) => sum + (r.totalAlarm || 0), 0);
+
     const uniqueTrucks = new Set(filteredRecords.map((r) => r.plate)).size;
 
-    return { totalAlarms, safetyAlarms, checkingAlarms, abnormalAlarms, fatigueNotReadyAlarms, uniqueTrucks };
+    return { totalAlarms, safetyAlarms, checkingAlarms, abnormalAlarms, fatigueNotReadyAlarms, uniqueTrucks, totalTrips };
   }, [filteredRecords, systemName]);
 
   // Delete record
@@ -816,7 +1144,35 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
 
   const handleOpenEditModal = (record: TruckAlarmRecord) => {
     setEditingRecord(record);
-    setFormData({ ...record });
+
+    // Resolve monthNo & month string properly if missing
+    let mNo = record.monthNo;
+    let mStr = record.month;
+    if (!mNo || mNo < 1 || mNo > 12) {
+      if (mStr) {
+        const found = MONTH_NAMES.find((m) => m.short === mStr || m.nameTh === mStr);
+        if (found) mNo = found.no;
+      }
+      if (!mNo && record.eventDate) {
+        const mInfo = normalizeMonthNameAndNo(record.eventDate);
+        if (mInfo.monthNo) mNo = mInfo.monthNo;
+        if (mInfo.month) mStr = mInfo.month;
+      }
+    }
+
+    setFormData({
+      ...record,
+      plate: record.plate || '',
+      driverName: record.driverName || '-',
+      contractGroup: record.contractGroup || 'COD-CLEAN/FUEL-SOUTH',
+      year: record.year || 2026,
+      monthNo: mNo || 7,
+      month: mStr || 'JUL',
+      alarmType: record.alarmType || (systemName === 'FATIGUE' ? 'Fatigue' : 'Safety alarm'),
+      event: record.event || '',
+      totalAlarm: record.totalAlarm ?? 1,
+      eventDate: record.eventDate || '',
+    });
     setIsAddEditModalOpen(true);
   };
 
@@ -830,12 +1186,14 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
     }
 
     const selectedMonthObj = MONTH_NAMES.find((m) => m.no === (formData.monthNo || 1)) || MONTH_NAMES[0];
-    const normEvent = normalizeEventName(formData.event.trim());
-    const derivedType = getAlarmTypeForEvent(normEvent, systemName);
+    const normEvent = normalizeEventName((formData.event || '').trim());
+    const derivedType = formData.alarmType || getAlarmTypeForEvent(normEvent, systemName);
+    const normPlate = normalizeVehiclePlate((formData.plate || '').trim());
 
     const recordToSave: TruckAlarmRecord = {
+      ...(editingRecord || {}),
       id: editingRecord ? editingRecord.id : `TAR-${Date.now()}`,
-      plate: formData.plate.trim(),
+      plate: normPlate,
       driverName: formData.driverName?.trim() || '-',
       contractGroup: formData.contractGroup || 'COD-CLEAN/FUEL-SOUTH',
       year: Number(formData.year) || 2026,
@@ -843,8 +1201,9 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
       month: selectedMonthObj.short,
       alarmType: derivedType,
       event: normEvent,
-      totalAlarm: Number(formData.totalAlarm) || 0,
-      importedAt: lastUpdated,
+      totalAlarm: Number(formData.totalAlarm) >= 0 ? Number(formData.totalAlarm) : 1,
+      importedAt: editingRecord?.importedAt || lastUpdated,
+      eventDate: formData.eventDate?.trim() || editingRecord?.eventDate,
     };
 
     let updated: TruckAlarmRecord[];
@@ -874,6 +1233,7 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
 
     onUpdateTruckAlarms(updated);
     setIsAddEditModalOpen(false);
+    setEditingRecord(null);
   };
 
   // Execute Batch Import with Auto-Deduplication Logic
@@ -1380,7 +1740,7 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
                 <th className="py-3.5 px-4">ทะเบียนรถ</th>
                 <th className="py-3.5 px-4">พนักงานขับรถ</th>
                 <th className="py-3.5 px-4">กลุ่มสัญญา / ฟลีท</th>
-                <th className="py-3.5 px-4 text-center">ปี/เดือน</th>
+                <th className="py-3.5 px-4 text-center">วันที่ / เดือน / ปี</th>
                 <th className="py-3.5 px-4">หมวด Alarm</th>
                 <th className="py-3.5 px-4">หัวข้อเหตุการณ์ (Event)</th>
                 <th className="py-3.5 px-4 text-right">จำนวนครั้ง</th>
@@ -1439,7 +1799,7 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
                       </td>
                       <td className="py-3 px-4 text-center font-mono">
                         <span className="text-slate-800 font-bold">
-                          {item.year} / {item.month}
+                          {item.eventDate || `${item.year} / ${item.month}`}
                         </span>
                       </td>
                       <td className="py-3 px-4">
@@ -1455,9 +1815,18 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
                           {effectiveType}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-slate-900 font-bold">{item.event}</td>
+                      <td className="py-3 px-4 text-slate-900 font-bold">
+                        {item.event === 'จำนวนเที่ยววิ่ง' ? (
+                          <span className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-cyan-100 text-cyan-950 border border-cyan-300 font-bold text-xs shadow-xs">
+                            <Truck className="w-3.5 h-3.5 text-cyan-700" />
+                            <span>จำนวนเที่ยววิ่ง</span>
+                          </span>
+                        ) : (
+                          item.event
+                        )}
+                      </td>
                       <td className="py-3 px-4 text-right font-black text-amber-800 text-sm font-mono">
-                        {item.totalAlarm.toLocaleString()}
+                        {item.totalAlarm.toLocaleString()} {item.event === 'จำนวนเที่ยววิ่ง' ? 'เที่ยว' : 'ครั้ง'}
                       </td>
                       <td className="py-3 px-4 text-center text-[11px] text-slate-600 font-medium">
                         {item.importedAt || lastUpdated}
@@ -2509,7 +2878,7 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
                           <th className="py-2 px-3">ทะเบียนรถ</th>
                           <th className="py-2 px-3">พขร.</th>
                           <th className="py-2 px-3">กลุ่มสัญญา</th>
-                          <th className="py-2 px-3 text-center">เดือน/ปี</th>
+                          <th className="py-2 px-3 text-center">วันที่ / เดือน / ปี</th>
                           <th className="py-2 px-3">หมวด/หัวข้อ</th>
                           <th className="py-2 px-3 text-right">จำนวน</th>
                           <th className="py-2 px-2 text-center w-8">ลบ</th>
@@ -2522,7 +2891,7 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
                             <td className="py-1.5 px-3 text-slate-700">{rec.driverName}</td>
                             <td className="py-1.5 px-3">{rec.contractGroup}</td>
                             <td className="py-1.5 px-3 text-center font-mono">
-                              {rec.month}/{rec.year}
+                              {rec.eventDate || `${rec.month}/${rec.year}`}
                             </td>
                             <td className="py-1.5 px-3">
                               <span className="text-amber-800 font-bold">{rec.event}</span>
@@ -2706,6 +3075,17 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">วันที่ / เวลาของเหตุการณ์ (Event Date/Time)</label>
+                <input
+                  type="text"
+                  value={formData.eventDate || ''}
+                  onChange={(e) => setFormData({ ...formData, eventDate: e.target.value })}
+                  className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-amber-500 font-mono"
+                  placeholder="เช่น 25/07/2026 23:59:56 หรือ 07/08/2026 (เว้นว่างได้)"
+                />
+              </div>
+
               <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200">
                 <button
                   type="button"
@@ -2854,6 +3234,298 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
         onClose={() => setIsImportLogsOpen(false)}
         currentSystemName={systemName}
       />
+
+      {/* MODAL: Add / Manage Trips Modal ("จำนวนเที่ยววิ่ง") */}
+      {isTripModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl p-6 relative flex flex-col max-h-[90vh]">
+            <button
+              onClick={() => setIsTripModalOpen(false)}
+              className="absolute top-4 right-4 text-slate-400 hover:text-slate-700 p-1 rounded-lg bg-slate-100 cursor-pointer z-10"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center space-x-3 mb-4 border-b border-slate-200 pb-3">
+              <div className="p-2.5 bg-cyan-50 border border-cyan-200 rounded-xl text-cyan-700">
+                <Truck className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  บันทึกสถิติ "จำนวนเที่ยววิ่ง" ประจำเดือน ({systemName})
+                </h3>
+                <p className="text-xs text-slate-500 font-medium">
+                  เพิ่มและอัปเดตจำนวนเที่ยววิ่งในแต่ละเดือนของแต่ละสัญญา แต่ละคัน
+                </p>
+              </div>
+            </div>
+
+            {/* Mode Switcher Tabs */}
+            <div className="flex bg-slate-100 p-1 rounded-xl mb-4 font-bold text-xs shrink-0">
+              <button
+                type="button"
+                onClick={() => setTripTab('batch')}
+                className={`flex-1 py-2 rounded-lg transition-all cursor-pointer flex items-center justify-center space-x-2 ${
+                  tripTab === 'batch'
+                    ? 'bg-cyan-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Layers className="w-4 h-4" />
+                <span>บันทึกแบบกลุ่มแยกตามสัญญา ( Batch )</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTripTab('single')}
+                className={`flex-1 py-2 rounded-lg transition-all cursor-pointer flex items-center justify-center space-x-2 ${
+                  tripTab === 'single'
+                    ? 'bg-cyan-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Plus className="w-4 h-4" />
+                <span>บันทึกเฉพาะคันเดี่ยว ( Single )</span>
+              </button>
+            </div>
+
+            {tripTab === 'batch' ? (
+              <div className="space-y-4 flex-1 overflow-hidden flex flex-col">
+                {/* Batch Selectors Bar */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200 shrink-0">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">กลุ่มสัญญา</label>
+                    <select
+                      value={tripBatchGroup}
+                      onChange={(e) => setTripBatchGroup(e.target.value)}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-cyan-500 font-semibold"
+                    >
+                      <option value="COD-CLEAN/FUEL-SOUTH">COD-CLEAN/FUEL-SOUTH</option>
+                      <option value="STO/COD-AVIA-SOUTH">STO/COD-AVIA-SOUTH</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">ปี (Year)</label>
+                    <select
+                      value={tripBatchYear}
+                      onChange={(e) => setTripBatchYear(Number(e.target.value))}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-cyan-500 font-semibold"
+                    >
+                      <option value={2026}>2026 (๒๕๖๙)</option>
+                      <option value={2025}>2025 (๒๕๖๘)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">เดือน (Month)</label>
+                    <select
+                      value={tripBatchMonthNo}
+                      onChange={(e) => setTripBatchMonthNo(Number(e.target.value))}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-cyan-500 font-semibold"
+                    >
+                      {MONTH_NAMES.map((m) => (
+                        <option key={m.no} value={m.no}>
+                          {m.short} ({m.nameTh})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Batch Quick Fill Bar */}
+                <div className="flex items-center justify-between gap-2 shrink-0 bg-cyan-50/50 p-2.5 rounded-xl border border-cyan-200">
+                  <div className="flex items-center space-x-2 flex-1">
+                    <Search className="w-4 h-4 text-slate-400 shrink-0" />
+                    <input
+                      type="text"
+                      value={tripBatchSearch}
+                      onChange={(e) => setTripBatchSearch(e.target.value)}
+                      placeholder="ค้นหาตามทะเบียน หรือ พขร..."
+                      className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-xs text-slate-900 focus:outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const inputVal = prompt('ป้อนจำนวนเที่ยววิ่งที่ต้องการกำหนดให้ทุกคันในกลุ่มนี้:', '20');
+                      if (inputVal !== null && !isNaN(Number(inputVal))) {
+                        const count = Math.max(0, Number(inputVal));
+                        setBatchTruckRows((prev) => prev.map((r) => ({ ...r, tripCount: count })));
+                      }
+                    }}
+                    className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-700 text-white rounded-lg text-xs font-bold cursor-pointer transition-colors shadow-xs shrink-0 flex items-center space-x-1"
+                  >
+                    <span>⚡ เติมเที่ยววิ่งเท่ากันทุกคัน</span>
+                  </button>
+                </div>
+
+                {/* Batch Trucks List Table */}
+                <div className="flex-1 overflow-y-auto border border-slate-200 rounded-xl bg-white max-h-64">
+                  <table className="w-full text-left text-xs text-slate-800">
+                    <thead className="bg-slate-100 text-slate-700 uppercase text-[10px] sticky top-0 font-bold border-b border-slate-200">
+                      <tr>
+                        <th className="py-2.5 px-3">ลำดับ</th>
+                        <th className="py-2.5 px-3">ทะเบียนรถ</th>
+                        <th className="py-2.5 px-3">พนักงานขับรถ</th>
+                        <th className="py-2.5 px-3 text-right">จำนวนเที่ยววิ่ง (เที่ยว)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-medium">
+                      {batchTruckRows
+                        .filter(
+                          (r) =>
+                            !tripBatchSearch ||
+                            r.plate.toLowerCase().includes(tripBatchSearch.toLowerCase()) ||
+                            r.driverName.toLowerCase().includes(tripBatchSearch.toLowerCase())
+                        )
+                        .map((row, idx) => (
+                          <tr key={row.plate} className="hover:bg-slate-50">
+                            <td className="py-2 px-3 text-slate-400 font-mono text-[11px]">{idx + 1}</td>
+                            <td className="py-2 px-3 font-mono font-bold text-slate-900 bg-slate-50 rounded px-1.5">
+                              {row.plate}
+                            </td>
+                            <td className="py-2 px-3 text-slate-700">{row.driverName}</td>
+                            <td className="py-2 px-3 text-right">
+                              <input
+                                type="number"
+                                min={0}
+                                value={row.tripCount}
+                                onChange={(e) => {
+                                  const val = Number(e.target.value);
+                                  setBatchTruckRows((prev) =>
+                                    prev.map((r) => (r.plate === row.plate ? { ...r, tripCount: val } : r))
+                                  );
+                                }}
+                                className="w-24 text-right bg-white border border-slate-300 focus:border-cyan-500 rounded-lg px-2 py-1 text-xs font-bold text-cyan-900 focus:outline-none"
+                              />
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="flex items-center justify-between pt-3 border-t border-slate-200 shrink-0">
+                  <span className="text-xs text-slate-500 font-medium">
+                    รวม {batchTruckRows.length} คัน ในสัญญา {tripBatchGroup}
+                  </span>
+                  <div className="flex items-center space-x-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsTripModalOpen(false)}
+                      className="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-100 bg-slate-50 border border-slate-200 cursor-pointer"
+                    >
+                      ยกเลิก
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveBatchTrips}
+                      className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-cyan-600 hover:bg-cyan-700 cursor-pointer shadow-xs flex items-center space-x-1.5"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>บันทึกข้อมูลเที่ยววิ่งกลุ่มสัญญา</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleSaveSingleTrip} className="space-y-4 shrink-0">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">กลุ่มสัญญา / ฟลีท</label>
+                    <select
+                      value={tripSingleForm.contractGroup}
+                      onChange={(e) => setTripSingleForm({ ...tripSingleForm, contractGroup: e.target.value })}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-cyan-500 font-semibold"
+                    >
+                      <option value="COD-CLEAN/FUEL-SOUTH">COD-CLEAN/FUEL-SOUTH</option>
+                      <option value="STO/COD-AVIA-SOUTH">STO/COD-AVIA-SOUTH</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">ทะเบียนรถ (Plate)</label>
+                    <input
+                      type="text"
+                      required
+                      value={tripSingleForm.plate}
+                      onChange={(e) => setTripSingleForm({ ...tripSingleForm, plate: e.target.value })}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-cyan-500 font-mono font-bold"
+                      placeholder="นศ.70-4136"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">พนักงานขับรถ (Driver)</label>
+                    <input
+                      type="text"
+                      value={tripSingleForm.driverName}
+                      onChange={(e) => setTripSingleForm({ ...tripSingleForm, driverName: e.target.value })}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-cyan-500 font-medium"
+                      placeholder="นายสุนทร มีสุข"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">จำนวนเที่ยววิ่ง (Trip Count)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      required
+                      value={tripSingleForm.tripCount}
+                      onChange={(e) => setTripSingleForm({ ...tripSingleForm, tripCount: Number(e.target.value) })}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-cyan-900 focus:outline-none focus:border-cyan-500 font-bold"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">ปี (Year)</label>
+                    <select
+                      value={tripSingleForm.year}
+                      onChange={(e) => setTripSingleForm({ ...tripSingleForm, year: Number(e.target.value) })}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-cyan-500 font-semibold"
+                    >
+                      <option value={2026}>2026 (๒๕๖๙)</option>
+                      <option value={2025}>2025 (๒๕๖๘)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">เดือน (Month)</label>
+                    <select
+                      value={tripSingleForm.monthNo}
+                      onChange={(e) => setTripSingleForm({ ...tripSingleForm, monthNo: Number(e.target.value) })}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-cyan-500 font-semibold"
+                    >
+                      {MONTH_NAMES.map((m) => (
+                        <option key={m.no} value={m.no}>
+                          {m.short} ({m.nameTh})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setIsTripModalOpen(false)}
+                    className="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-100 bg-slate-50 border border-slate-200 cursor-pointer"
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-cyan-600 hover:bg-cyan-700 cursor-pointer shadow-xs flex items-center space-x-1.5"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>บันทึกข้อมูลเที่ยววิ่ง</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

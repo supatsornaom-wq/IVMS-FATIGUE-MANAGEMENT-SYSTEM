@@ -1,4 +1,5 @@
 export const SAFETY_ALARM_EVENTS = [
+  'จำนวนเที่ยววิ่ง',
   'ความเร็วเกินกำหนดสิบล้อ',
   'สิบล้อขับเร็วมากกว่า 3 ครั้งใน 1 ชม',
   'ความเร็วเกินกำหนดกึ่งพ่วง',
@@ -181,8 +182,10 @@ export function getAlarmTypeForEvent(rawEvent?: string, systemName?: string): st
     return 'Attention off road';
   }
 
-  // 1. Safety Alarm
+  // 1. Safety Alarm & Trip Count
   if (
+    clean.includes('เที่ยววิ่ง') ||
+    clean.includes('จำนวนเที่ยว') ||
     clean.includes('ความเร็ว') ||
     clean.includes('สิบล้อ') ||
     clean.includes('กึ่งพ่วง') ||
@@ -260,6 +263,10 @@ export function getAlarmTypeForEvent(rawEvent?: string, systemName?: string): st
 export function normalizeEventName(rawEvent?: string): string {
   if (!rawEvent) return 'MDVR ไม่พร้อมใช้งาน';
   let clean = String(rawEvent).replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+  if (clean.includes('เที่ยววิ่ง') || clean.includes('จำนวนเที่ยว') || clean === 'เที่ยว') {
+    return 'จำนวนเที่ยววิ่ง';
+  }
 
   // Standardize horizontal matrix headers from Excel files
   if (clean.includes('พขร') && clean.includes('รูดบัตร') && (clean.includes('SAP') || clean.includes('sap'))) {
@@ -557,19 +564,157 @@ export function normalizeContractGroup(rawGroup?: string, fallbackContext?: stri
 }
 
 /**
- * Normalizes year value (e.g., 2569 -> 2026)
+ * Normalizes year value (e.g., 2569 -> 2026) with optional fallback context (e.g. filename)
  */
-export function normalizeYearValue(yearVal: any): number {
-  if (!yearVal) return 2026;
-  let y = Number(yearVal);
-  if (isNaN(y)) {
-    const match = String(yearVal).match(/\d{4}/);
-    if (match) y = Number(match[0]);
-    else return 2026;
+export function normalizeYearValue(yearVal: any, fallbackContext?: string): number {
+  const tryExtractYear = (v: any): number | null => {
+    if (!v) return null;
+    if (typeof v === 'number' && v >= 2000 && v <= 2100) return v;
+    const str = String(v).trim();
+    if (str.length === 0) return null;
+
+    const matches = str.match(/\b(20\d{2}|25\d{2})\b/g);
+    if (matches && matches.length > 0) {
+      let y = Number(matches[matches.length - 1]);
+      if (y > 2500) y -= 543;
+      if (y >= 2000 && y <= 2100) return y;
+    }
+
+    let y = Number(str);
+    if (!isNaN(y)) {
+      if (y > 2500) y -= 543;
+      if (y >= 2000 && y <= 2100) return y;
+    }
+
+    return null;
+  };
+
+  const res1 = tryExtractYear(yearVal);
+  if (res1) return res1;
+
+  if (fallbackContext) {
+    const res2 = tryExtractYear(fallbackContext);
+    if (res2) return res2;
   }
-  if (y > 2500) y -= 543; // Convert Thai Buddhist year to AD
-  if (y < 2000 || y > 2100) return 2026; // Guard against Excel serial 0 (year 1899/1900)
-  return y;
+
+  return 2026;
+}
+
+/**
+ * Normalizes any raw date string/object into DD/MM/YYYY format e.g. "26/07/2026" or "JUL/2026"
+ */
+export function formatRawDateToDdMmYyyy(
+  rawDateStr: any,
+  fallbackMonthNo?: number,
+  fallbackYear?: number,
+  fallbackMonthShort?: string
+): string {
+  const fMonth = fallbackMonthNo || 1;
+  const fYear = fallbackYear || 2026;
+  const fShort = fallbackMonthShort || 'JAN';
+
+  if (!rawDateStr || rawDateStr === '-' || rawDateStr === 'undefined' || rawDateStr === 'null') {
+    return fallbackMonthShort ? `${fallbackMonthShort}/${fYear}` : `${String(fMonth).padStart(2, '0')}/${fYear}`;
+  }
+
+  const str = String(rawDateStr).trim();
+
+  // 0. Handle single or double digit day numbers e.g. "1", "2", "02", "15", "31"
+  if (/^\d{1,2}$/.test(str)) {
+    const dVal = Number(str);
+    if (dVal >= 1 && dVal <= 31) {
+      const dStr = String(dVal).padStart(2, '0');
+      const mStr = String(fMonth).padStart(2, '0');
+      return `${dStr}/${mStr}/${fYear}`;
+    }
+  }
+
+  // Check via normalizeEventDate first
+  const norm = normalizeEventDate(rawDateStr);
+  if (norm && norm.match(/^\d{1,2}\/\d{1,2}\/\d{4}/)) {
+    return norm;
+  }
+
+  // Check if string is time-only e.g. "23:59:56" or "14:30"
+  if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(str)) {
+    return fallbackMonthShort ? `${fallbackMonthShort}/${fYear}` : `${String(fMonth).padStart(2, '0')}/${fYear}`;
+  }
+
+  // 1. Match DD/MM/YYYY or D/M/YYYY or DD-MM-YYYY or DD.MM.YYYY
+  const ddmmyyyy = str.match(/^(\d{1,2})[\/\.-](\d{1,2})[\/\.-](\d{2,4})(?:\s+(\d{1,2}):(\d{1,2}))?/);
+  if (ddmmyyyy) {
+    const d = ddmmyyyy[1].padStart(2, '0');
+    const m = ddmmyyyy[2].padStart(2, '0');
+    let y = parseInt(ddmmyyyy[3], 10);
+    if (y < 100) y += 2000;
+    if (y > 2500) y -= 543;
+    const timePart = ddmmyyyy[4] ? ` ${ddmmyyyy[4].padStart(2, '0')}:${ddmmyyyy[5].padStart(2, '0')}` : '';
+    return `${d}/${m}/${y}${timePart}`;
+  }
+
+  // 2. Match YYYY-MM-DD or YYYY/MM/DD
+  const yyyymmdd = str.match(/^(\d{4})[\/\.-](\d{1,2})[\/\.-](\d{1,2})(?:\s+(\d{1,2}):(\d{1,2}))?/);
+  if (yyyymmdd) {
+    let y = parseInt(yyyymmdd[1], 10);
+    if (y > 2500) y -= 543;
+    const m = yyyymmdd[2].padStart(2, '0');
+    const d = yyyymmdd[3].padStart(2, '0');
+    const timePart = yyyymmdd[4] ? ` ${yyyymmdd[4].padStart(2, '0')}:${yyyymmdd[5].padStart(2, '0')}` : '';
+    return `${d}/${m}/${y}${timePart}`;
+  }
+
+  // 3. Month/Year format e.g. "JUL/2026", "JUL-2026", "JUL 2026", "07/2026"
+  if (/^[A-Za-z]{3}[\/\s.-]\d{4}$/i.test(str)) {
+    return str.toUpperCase().replace(/[\s.-]/g, '/');
+  }
+
+  // 4. Thai Date format e.g. "26 ก.ค. 2026" or "26 กรกฎาคม 2569"
+  const thaiMonths: { [key: string]: string } = {
+    'ม.ค.': '01', 'มกราคม': '01',
+    'ก.พ.': '02', 'กุมภาพันธ์': '02',
+    'มี.ค.': '03', 'มีนาคม': '03',
+    'เม.ย.': '04', 'เมษายน': '04',
+    'พ.ค.': '05', 'พฤษภาคม': '05',
+    'มิ.ย.': '06', 'มิถุนายน': '06',
+    'ก.ค.': '07', 'กรกฎาคม': '07',
+    'ส.ค.': '08', 'สิงหาคม': '08',
+    'ก.ย.': '09', 'กันยายน': '09',
+    'ต.ค.': '10', 'ตุลาคม': '10',
+    'พ.ย.': '11', 'พฤศจิกายน': '11',
+    'ธ.ค.': '12', 'ธันวาคม': '12',
+  };
+
+  for (const [tName, mVal] of Object.entries(thaiMonths)) {
+    if (str.includes(tName)) {
+      const dayMatch = str.match(/(\d{1,2})/);
+      const yearMatch = str.match(/(\d{4})/);
+      if (dayMatch) {
+        const d = dayMatch[1].padStart(2, '0');
+        let y = yearMatch ? parseInt(yearMatch[1], 10) : fYear;
+        if (y > 2500) y -= 543;
+        return `${d}/${mVal}/${y}`;
+      } else {
+        let y = yearMatch ? parseInt(yearMatch[1], 10) : fYear;
+        if (y > 2500) y -= 543;
+        return `${fShort}/${y}`;
+      }
+    }
+  }
+
+  // 5. Try JS Date parsing if not purely month/year string
+  if (!/^[A-Za-z]{3}\/\d{4}$/i.test(str) && !/^\d{1,2}$/.test(str)) {
+    const parsed = new Date(str);
+    if (!isNaN(parsed.getTime()) && parsed.getFullYear() > 1990) {
+      const d = String(parsed.getDate()).padStart(2, '0');
+      const m = String(parsed.getMonth() + 1).padStart(2, '0');
+      let y = parsed.getFullYear();
+      if (y > 2500) y -= 543;
+      return `${d}/${m}/${y}`;
+    }
+  }
+
+  // Fallback
+  return fallbackMonthShort ? `${fallbackMonthShort}/${fYear}` : `${String(fMonth).padStart(2, '0')}/${fYear}`;
 }
 
 /**
@@ -595,12 +740,21 @@ export function extractDeduplicationFields(record: any) {
   // Extract from full date string if available (e.g. '2026-07-25', '25/07/2026', '2026-07-25 14:30:15')
   const dateStr = record.eventDate || record.date || record.incidentDate || record.importedAt || record.timestamp || '';
   if (typeof dateStr === 'string' && dateStr.trim().length > 0) {
-    const dateMatch = dateStr.match(/(\d{4}|\d{2})[-/](\d{1,2})[-/](\d{1,2})/);
-    if (dateMatch) {
-      const parsedY = Number(dateMatch[1]);
-      year = normalizeYearValue(parsedY < 100 ? 2000 + parsedY : parsedY);
-      month = Number(dateMatch[2]);
-      day = Number(dateMatch[3]);
+    // 1. Try YYYY-MM-DD or YYYY/MM/DD
+    const ymd = dateStr.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+    if (ymd) {
+      year = normalizeYearValue(ymd[1]);
+      month = Number(ymd[2]);
+      day = Number(ymd[3]);
+    } else {
+      // 2. Try DD/MM/YYYY or DD-MM-YYYY
+      const dmy = dateStr.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);
+      if (dmy) {
+        day = Number(dmy[1]);
+        month = Number(dmy[2]);
+        const yVal = Number(dmy[3]);
+        year = normalizeYearValue(yVal < 100 ? 2000 + yVal : yVal);
+      }
     }
   }
 
@@ -686,20 +840,44 @@ export function normalizeVehiclePlate(rawPlate?: string): string {
   if (!str || str === '-' || str === 'ALL' || str === 'null' || str === 'undefined' || /^(sheet|table|page|default|main|data|sheet\d+|table\d+)$/i.test(str)) {
     return '-';
   }
+  // Remove parenthetical notes like (หัว), (หาง), [หัว]
+  str = str.replace(/\s*[\(\[\{].*?[\)\]\}]/g, '').trim();
+  str = str.replace(/(ทะเบียนหัว|ทะเบียนหาง|หัวลาก|หางลาก)$/g, '').trim();
+
   // Reject small pure sequence numbers (e.g. 1, 2, 3... 999) without hyphens or Thai letters
   if (/^\d{1,3}$/.test(str)) {
     return '-';
   }
   // Remove excessive whitespace
   str = str.replace(/\s+/g, '');
+
+  // 6 digits like "705823" -> "นศ.70-5823"
+  if (/^\d{6}$/.test(str)) {
+    return str.replace(/^(\d{2})(\d{4})$/, 'นศ.$1-$2');
+  }
+  // 4 digits like "5823" -> "นศ.70-5823"
+  if (/^\d{4}$/.test(str)) {
+    return `นศ.70-${str}`;
+  }
+
+  // Standardize "70/5823", "70_5823", "70 5823" -> "70-5823"
+  if (/^\d{2}[/_\s-]\d{4}$/.test(str)) {
+    str = str.replace(/^(\d{2})[/_\s-](\d{4})$/, '70-$2');
+  }
+
   // Standardize "70-XXXX" to "นศ.70-XXXX"
   if (/^\d{2}\-\d{4}$/.test(str)) {
-    str = `นศ.${str}`;
+    return `นศ.${str}`;
   }
   // Standardize "นศ70-XXXX" to "นศ.70-XXXX"
   if (/^นศ\d{2}\-\d{4}$/.test(str)) {
-    str = str.replace(/^นศ/, 'นศ.');
+    return str.replace(/^นศ/, 'นศ.');
   }
+  // Standardize "นศ.70XXXX" to "นศ.70-XXXX"
+  if (/^นศ\.?\d{6}$/.test(str)) {
+    return str.replace(/^นศ\.?(\d{2})(\d{4})$/, 'นศ.$1-$2');
+  }
+
   return str;
 }
 
@@ -792,91 +970,82 @@ export function normalizeEventDate(rawDate?: any): string {
 /**
  * Maps raw month representations (Thai names, numbers, English short codes)
  * to standard monthNo (1-12) and English short code ('JAN'-'DEC').
+ * Supports optional fallbackContext (e.g. filename or sheet name).
  */
-export function normalizeMonthNameAndNo(rawMonth?: any): { monthNo: number; month: string } {
+export function normalizeMonthNameAndNo(rawMonth?: any, fallbackContext?: string): { monthNo: number; month: string } {
   const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
-  if (rawMonth === undefined || rawMonth === null || rawMonth === '') {
-    return { monthNo: 1, month: 'JAN' };
-  }
+  const extractFromText = (txt: string): { monthNo: number; month: string } | null => {
+    if (!txt) return null;
+    const lower = txt.toLowerCase();
 
-  // Handle JS Date object
+    // 1. Thai & English explicit month name matching
+    if (lower.includes('พฤษ') || lower.includes('พ.ค') || lower.includes('พค') || lower.includes('may')) return { monthNo: 5, month: 'MAY' };
+    if (lower.includes('มก') || lower.includes('ม.ค') || lower.includes('มค') || lower.includes('jan')) return { monthNo: 1, month: 'JAN' };
+    if (lower.includes('กุม') || lower.includes('ก.พ') || lower.includes('กพ') || lower.includes('feb')) return { monthNo: 2, month: 'FEB' };
+    if (lower.includes('มีน') || lower.includes('มี.ค') || lower.includes('มีค') || lower.includes('mar')) return { monthNo: 3, month: 'MAR' };
+    if (lower.includes('เมษ') || lower.includes('เม.ย') || lower.includes('เมย') || lower.includes('apr')) return { monthNo: 4, month: 'APR' };
+    if (lower.includes('มิถุ') || lower.includes('มิ.ย') || lower.includes('มิย') || lower.includes('jun')) return { monthNo: 6, month: 'JUN' };
+    if (lower.includes('กรก') || lower.includes('ก.ค') || lower.includes('กรค') || lower.includes('jul')) return { monthNo: 7, month: 'JUL' };
+    if (lower.includes('สิง') || lower.includes('ส.ค') || lower.includes('สค') || lower.includes('aug')) return { monthNo: 8, month: 'AUG' };
+    if (lower.includes('กัน') || lower.includes('ก.ย') || lower.includes('กย') || lower.includes('sep')) return { monthNo: 9, month: 'SEP' };
+    if (lower.includes('ตุล') || lower.includes('ต.ค') || lower.includes('ตค') || lower.includes('oct')) return { monthNo: 10, month: 'OCT' };
+    if (lower.includes('พฤศ') || lower.includes('พ.ย') || lower.includes('พย') || lower.includes('nov')) return { monthNo: 11, month: 'NOV' };
+    if (lower.includes('ธัน') || lower.includes('ธ.ค') || lower.includes('ธค') || lower.includes('dec')) return { monthNo: 12, month: 'DEC' };
+
+    // 2. YYYY-MM-DD or YYYY/MM/DD
+    const isoMatch = txt.match(/^(\d{4})[\-\/](\d{1,2})[\-\/](\d{1,2})/);
+    if (isoMatch) {
+      const m = Number(isoMatch[2]);
+      if (m >= 1 && m <= 12) return { monthNo: m, month: months[m - 1] };
+    }
+
+    // 3. DD/MM/YYYY
+    const dmyMatch = txt.match(/^(\d{1,2})[\-\/](\d{1,2})[\-\/](\d{2,4})/);
+    if (dmyMatch) {
+      const m = Number(dmyMatch[2]);
+      if (m >= 1 && m <= 12) return { monthNo: m, month: months[m - 1] };
+    }
+
+    // 4. MM/YYYY or YYYY-MM
+    const ymMatch = txt.match(/^(\d{4})[\-\/](\d{1,2})$/);
+    if (ymMatch) {
+      const m = Number(ymMatch[2]);
+      if (m >= 1 && m <= 12) return { monthNo: m, month: months[m - 1] };
+    }
+
+    const myMatch = txt.match(/^(\d{1,2})[\-\/](\d{2,4})$/);
+    if (myMatch) {
+      const m = Number(myMatch[1]);
+      if (m >= 1 && m <= 12) return { monthNo: m, month: months[m - 1] };
+    }
+
+    return null;
+  };
+
   if (rawMonth instanceof Date && !isNaN(rawMonth.getTime())) {
     const m = rawMonth.getMonth() + 1;
     return { monthNo: m, month: months[m - 1] };
   }
 
-  const str = String(rawMonth).trim();
-  const lower = str.toLowerCase();
+  const str = String(rawMonth || '').trim();
 
-  // 1. Thai & English explicit month name matching (highest priority)
-  if (lower.includes('พฤษ') || lower.includes('พ.ค') || lower.includes('พค') || lower.includes('may')) {
-    return { monthNo: 5, month: 'MAY' };
-  }
-  if (lower.includes('มก') || lower.includes('ม.ค') || lower.includes('มค') || lower.includes('jan')) {
-    return { monthNo: 1, month: 'JAN' };
-  }
-  if (lower.includes('กุม') || lower.includes('ก.พ') || lower.includes('กพ') || lower.includes('feb')) {
-    return { monthNo: 2, month: 'FEB' };
-  }
-  if (lower.includes('มีน') || lower.includes('มี.ค') || lower.includes('มีค') || lower.includes('mar')) {
-    return { monthNo: 3, month: 'MAR' };
-  }
-  if (lower.includes('เมษ') || lower.includes('เม.ย') || lower.includes('เมย') || lower.includes('apr')) {
-    return { monthNo: 4, month: 'APR' };
-  }
-  if (lower.includes('มิถุ') || lower.includes('มิ.ย') || lower.includes('มิย') || lower.includes('jun')) {
-    return { monthNo: 6, month: 'JUN' };
-  }
-  if (lower.includes('กรก') || lower.includes('ก.ค') || lower.includes('กรค') || lower.includes('jul')) {
-    return { monthNo: 7, month: 'JUL' };
-  }
-  if (lower.includes('สิง') || lower.includes('ส.ค') || lower.includes('สค') || lower.includes('aug')) {
-    return { monthNo: 8, month: 'AUG' };
-  }
-  if (lower.includes('กัน') || lower.includes('ก.ย') || lower.includes('กย') || lower.includes('sep')) {
-    return { monthNo: 9, month: 'SEP' };
-  }
-  if (lower.includes('ตุล') || lower.includes('ต.ค') || lower.includes('ตค') || lower.includes('oct')) {
-    return { monthNo: 10, month: 'OCT' };
-  }
-  if (lower.includes('พฤศ') || lower.includes('พ.ย') || lower.includes('พย') || lower.includes('nov')) {
-    return { monthNo: 11, month: 'NOV' };
-  }
-  if (lower.includes('ธัน') || lower.includes('ธ.ค') || lower.includes('ธค') || lower.includes('dec')) {
-    return { monthNo: 12, month: 'DEC' };
+  // Try primary input first if it contains text/date patterns
+  const primaryRes = extractFromText(str);
+  if (primaryRes) return primaryRes;
+
+  // Try fallbackContext (filename, sheetName, date pickers) next before defaulting to bare digits
+  if (fallbackContext) {
+    const fallbackRes = extractFromText(fallbackContext);
+    if (fallbackRes) return fallbackRes;
   }
 
-  // 2. YYYY-MM-DD or DD/MM/YYYY or YYYY/MM/DD
-  const isoMatch = str.match(/^(\d{4})[\-\/](\d{1,2})[\-\/](\d{1,2})/);
-  if (isoMatch) {
-    const m = Number(isoMatch[2]);
-    if (m >= 1 && m <= 12) return { monthNo: m, month: months[m - 1] };
-  }
-
-  const dmyMatch = str.match(/^(\d{1,2})[\-\/](\d{1,2})[\-\/](\d{2,4})/);
-  if (dmyMatch) {
-    const m = Number(dmyMatch[2]);
-    if (m >= 1 && m <= 12) return { monthNo: m, month: months[m - 1] };
-  }
-
-  // 3. MM/YYYY or YYYY-MM or YYYY/MM or MM-YYYY (e.g. "05/2026", "2026-05", "05/2569")
-  const ymMatch = str.match(/^(\d{4})[\-\/](\d{1,2})$/);
-  if (ymMatch) {
-    const m = Number(ymMatch[2]);
-    if (m >= 1 && m <= 12) return { monthNo: m, month: months[m - 1] };
-  }
-
-  const myMatch = str.match(/^(\d{1,2})[\-\/](\d{2,4})$/);
-  if (myMatch) {
-    const m = Number(myMatch[1]);
-    if (m >= 1 && m <= 12) return { monthNo: m, month: months[m - 1] };
-  }
-
-  // 4. Single or double digit month number (e.g. "5" or "05")
-  const num = Number(str);
-  if (!isNaN(num) && num >= 1 && num <= 12) {
-    return { monthNo: num, month: months[num - 1] };
+  // If primary input is a 1-2 digit number (e.g. "8" or "08")
+  if (/^\d{1,2}$/.test(str)) {
+    const num = Number(str);
+    if (num >= 1 && num <= 12) {
+      return { monthNo: num, month: months[num - 1] };
+    }
   }
 
   return { monthNo: 1, month: 'JAN' };
