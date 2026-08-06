@@ -217,16 +217,22 @@ export function parseExcelMatrix(workbook: XLSX.WorkBook, systemName: 'IVMS' | '
           currentMap.year = colIdx;
           keywordHits++;
         }
-        // 7. Total Alarm / Count
+        // 7. Total Alarm / Count / occurrences
         else if (
-          str === 'total' ||
-          str === 'รวม' ||
+          str.includes('จำนวน') ||
+          str.includes('total') ||
           str.includes('ยอดรวม') ||
           str.includes('รวมทั้งสิ้น') ||
-          str === 'จำนวน' ||
-          str === 'จำนวนครั้ง' ||
-          str.includes('total alarm') ||
-          str.includes('occurrences')
+          str.includes('รวม') ||
+          str.includes('count') ||
+          str.includes('occurrences') ||
+          str.includes('freq') ||
+          str === 'qty' ||
+          str.includes('quantity') ||
+          str.includes('ความถี่') ||
+          str.includes('ผลรวม') ||
+          str.includes('สถิติ') ||
+          (str.includes('ครั้ง') && !str.includes('ครั้งที่') && !str.includes('รูดบัตร'))
         ) {
           currentMap.totalAlarm = colIdx;
           keywordHits++;
@@ -234,7 +240,8 @@ export function parseExcelMatrix(workbook: XLSX.WorkBook, systemName: 'IVMS' | '
         // 8. Contract Group
         else if (
           str.includes('กลุ่มสัญญา') ||
-          str.includes('สัญญา') ||
+          str.includes('เลขที่สัญญา') ||
+          (str.includes('สัญญา') && !str.includes('สัญญาณ')) ||
           str.includes('สังกัด') ||
           str.includes('group') ||
           str.includes('contract') ||
@@ -266,19 +273,13 @@ export function parseExcelMatrix(workbook: XLSX.WorkBook, systemName: 'IVMS' | '
         }
         // 10. Explicit single flat event description column
         else if (
-          str.includes('เหตุการณ์') ||
           str.includes('ชื่อเหตุการณ์') ||
           str.includes('รายละเอียดเหตุการณ์') ||
           str.includes('ประเภทเหตุการณ์') ||
           str.includes('ลักษณะการขับขี่') ||
-          str.includes('พฤติกรรม') ||
           str.includes('ข้อความแจ้งเตือน') ||
-          str.includes('คำอธิบาย') ||
-          str.includes('อาการง่วง') ||
-          str.includes('การเสียสมาธิ') ||
-          str.includes('สภาวะกล้อง') ||
-          str.includes('หมวด/หัวข้อ') ||
-          str.includes('หัวข้อ') ||
+          str.includes('คำอธิบายเหตุการณ์') ||
+          (str.includes('หมวด') && str.includes('หัวข้อ')) ||
           (str.includes('หมวด') && !str.includes('หมวดหมู่')) ||
           str === 'sub-type' ||
           str === 'subtype' ||
@@ -316,6 +317,16 @@ export function parseExcelMatrix(workbook: XLSX.WorkBook, systemName: 'IVMS' | '
             rawStr.includes('ขับรถต่อเนื่อง') ||
             rawStr.includes('ไม่ได้รูดบัตร') ||
             rawStr.includes('ไม่รูดบัตร') ||
+            rawStr.includes('MDVR') ||
+            rawStr.includes('กล้อง') ||
+            rawStr.includes('HDD') ||
+            rawStr.includes('SD') ||
+            rawStr.includes('3G') ||
+            rawStr.includes('3g') ||
+            rawStr.includes('GPS') ||
+            rawStr.includes('gps') ||
+            rawStr.includes('ขาดหาย') ||
+            rawStr.includes('สัญญาณ') ||
             (rawStr.includes('ระบบไฟ') && rawStr.includes('GPS')) ||
             (rawStr.includes('GPS') && (rawStr.includes('ถอด') || rawStr.includes('หลุด'))) ||
             rawStr.toLowerCase().includes('fatigue') ||
@@ -328,7 +339,7 @@ export function parseExcelMatrix(workbook: XLSX.WorkBook, systemName: 'IVMS' | '
             rawStr.includes('จอดรถติดเครื่อง') ||
             rawStr.includes('สวิตซ์') ||
             rawStr.includes('สวิทซ์') ||
-            (normalized !== 'MDVR ไม่พร้อมใช้งาน' && normalized !== 'เหตุการณ์ทั่วไป' && normalized.length > 2)
+            (normalized !== 'เหตุการณ์ทั่วไป' && normalized.length >= 2)
           ) {
             currentMap.matrixEventCols.push({
               colIdx,
@@ -591,7 +602,27 @@ export function parseExcelMatrix(workbook: XLSX.WorkBook, systemName: 'IVMS' | '
           eventName = systemName === 'FATIGUE' ? 'Attention off road - distracted driving' : 'MDVR ไม่พร้อมใช้งาน';
         }
 
-        const totalAlarm = Number(rawTotal) || 1;
+        let parsedTotalAlarm = !isNaN(Number(String(rawTotal || '').replace(/,/g, '').trim())) && Number(String(rawTotal || '').replace(/,/g, '').trim()) > 0
+          ? Number(String(rawTotal || '').replace(/,/g, '').trim())
+          : undefined;
+
+        if (parsedTotalAlarm === undefined) {
+          // Fallback scan: check row cells from right to left for a standalone positive integer
+          for (let cIdx = row.length - 1; cIdx >= 0; cIdx--) {
+            if (cIdx === colMap.plate || cIdx === colMap.driver || cIdx === colMap.event || cIdx === colMap.eventDate || cIdx === colMap.year || cIdx === colMap.month || cIdx === colMap.contractGroup || cIdx === colMap.alarmType) continue;
+            const cellVal = row[cIdx];
+            if (cellVal !== undefined && cellVal !== null && cellVal !== '') {
+              const cleaned = String(cellVal).replace(/,/g, '').trim();
+              const num = Number(cleaned);
+              if (!isNaN(num) && num > 0 && Number.isInteger(num) && num < 1000000) {
+                parsedTotalAlarm = num;
+                break;
+              }
+            }
+          }
+        }
+
+        const totalAlarm = parsedTotalAlarm !== undefined ? parsedTotalAlarm : 1;
 
         if (plate === '-' && driverName === '-' && (!eventName || String(eventName).trim() === '')) {
           continue;
@@ -695,7 +726,7 @@ export async function parsePdfClientSide(fileBuffer: ArrayBuffer, systemName: 'I
 
     if (!rawEv) {
       // General regex search for common Thailand IVMS/FATIGUE event words
-      const genericEvMatch = line.match(/(เบรกกะทันหัน|ออกตัวกระชาก|ความเร็วเกิน[^\s]*|ไม่คาดเข็มขัด[^\s]*|จอดนอกจุด[^\s]*|ไม่ได้รูดบัตร|จอดรถติดเครื่อง[^\s]*|MDVR[^\s]*|กล้อง[^\s]*|GPS[^\s]*|Fatigue[^\s]*|Attention[^\s]*|Field of view[^\s]*)/i);
+      const genericEvMatch = line.match(/(เบรกกะทันหัน|ออกตัวกระชาก|ความเร็วเกิน[^\s]*|ไม่คาดเข็มขัด[^\s]*|จอดนอกจุด[^\s]*|ไม่ได้รูดบัตร|จอดรถติดเครื่อง[^\s]*|MDVR[^\s]*|กล้อง[^\s]*|GPS[^\s]*|3G[^\s]*|สัญญาณ[^\s]*|Fatigue[^\s]*|Attention[^\s]*|Field of view[^\s]*)/i);
       if (genericEvMatch) {
         rawEv = genericEvMatch[1];
       }
@@ -722,9 +753,21 @@ export async function parsePdfClientSide(fileBuffer: ArrayBuffer, systemName: 'I
       }
     }
 
-    // 6. Extract Total Alarm count (last integer in line)
-    const numbers = line.match(/\b\d+\b/g);
-    const lastNum = numbers ? Number(numbers[numbers.length - 1]) : 1;
+    // 6. Extract Total Alarm count (excluding numbers that are part of plate, date, year, or coordinates)
+    let cleanedLineForCount = line;
+    if (rawPlate) cleanedLineForCount = cleanedLineForCount.replace(rawPlate, ' ');
+    if (rawDateStr) cleanedLineForCount = cleanedLineForCount.replace(rawDateStr, ' ');
+    if (yearMatch) cleanedLineForCount = cleanedLineForCount.replace(yearMatch[0], ' ');
+    if (coordPairMatch) cleanedLineForCount = cleanedLineForCount.replace(coordPairMatch[0], ' ');
+
+    const remainingNumbers = cleanedLineForCount.match(/\b\d+\b/g);
+    let extractedCount = 1;
+    if (remainingNumbers && remainingNumbers.length > 0) {
+      const candidateNum = Number(remainingNumbers[remainingNumbers.length - 1]);
+      if (!isNaN(candidateNum) && candidateNum > 0 && candidateNum < 100000) {
+        extractedCount = candidateNum;
+      }
+    }
 
     if (rawPlate || rawDriver || rawEv) {
       const driverName = normalizeDriverName(rawDriver);
@@ -746,7 +789,7 @@ export async function parsePdfClientSide(fileBuffer: ArrayBuffer, systemName: 'I
         contractGroup,
         alarmType,
         event: eventName,
-        totalAlarm: lastNum || 1,
+        totalAlarm: extractedCount,
         plate: plate !== '-' ? plate : undefined,
         driverName: driverName !== '-' ? driverName : undefined,
         lat: pdfLat,

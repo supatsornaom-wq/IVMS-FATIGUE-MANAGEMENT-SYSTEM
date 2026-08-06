@@ -60,8 +60,8 @@ export const TruckShipmentView: React.FC<TruckShipmentViewProps> = ({
   shipments,
   onUpdateShipments,
 }) => {
-  // View mode tab: 'cards' | 'matrix' | 'table'
-  const [viewMode, setViewMode] = useState<'cards' | 'matrix' | 'table'>('cards');
+  // View mode tab: 'matrix' | 'table'
+  const [viewMode, setViewMode] = useState<'matrix' | 'table'>('matrix');
 
   // Filter States
   const [filterFleet, setFilterFleet] = useState<string>('ALL');
@@ -74,8 +74,10 @@ export const TruckShipmentView: React.FC<TruckShipmentViewProps> = ({
   const [isAddEditModalOpen, setIsAddEditModalOpen] = useState<boolean>(false);
   const [editingRecord, setEditingRecord] = useState<TruckShipmentRecord | null>(null);
   
+  const [isClearAllModalOpen, setIsClearAllModalOpen] = useState<boolean>(false);
+
   const [isImportModalOpen, setIsImportModalOpen] = useState<boolean>(false);
-  const [importType, setImportType] = useState<'trips' | 'monthly_matrix'>('monthly_matrix');
+  const [importType, setImportType] = useState<'trips' | 'monthly_matrix'>('trips');
   const [importText, setImportText] = useState<string>('');
   const [copiedTemplate, setCopiedTemplate] = useState<boolean>(false);
   const [attachedFileName, setAttachedFileName] = useState<string>('');
@@ -139,16 +141,73 @@ export const TruckShipmentView: React.FC<TruckShipmentViewProps> = ({
 
   // Clear / Reset All Shipments to 0
   const handleClearAllShipments = () => {
-    if (confirm('คุณต้องการลบข้อมูลเที่ยววิ่งทั้งหมด และรีเซ็ตสถิติเที่ยววิ่งเป็น 0 หรือไม่?')) {
-      onUpdateShipments([]);
-      SHEStorage.setTruckShipments([]);
-      alert('ลบข้อมูลเที่ยววิ่งเรียบร้อยแล้ว สถิติทั้งหมดถูกรีเซ็ตเป็น 0');
-    }
+    const prevCount = shipments.length;
+    onUpdateShipments([]);
+    SHEStorage.setTruckShipments([]);
+    setSearchTerm('');
+    setFilterFleet('ALL');
+    setFilterYear(0);
+    setFilterMonth('ALL');
+    setFilterStatus('ALL');
+
+    SHEStorage.addImportLog({
+      systemName: 'FLEET',
+      moduleName: 'สถิติเที่ยววิ่ง (TRIP SHIPMENT - รีเซ็ต/ล้างข้อมูล)',
+      fileName: 'รีเซ็ตข้อมูลทั้งหมด',
+      recordCount: prevCount,
+      status: 'SYSTEM',
+      details: `รีเซ็ต/ล้างข้อมูลเที่ยววิ่งทั้งหมดเป็น 0 (ลบไป ${prevCount} รายการ)`,
+    });
+
+    setIsClearAllModalOpen(false);
   };
+
+  // Sanitize shipments: fix any abnormal numbers and clean shipment numbers to match 10-digit document numbers (e.g., 2213517487)
+  const sanitizedShipments = useMemo(() => {
+    return shipments.map((s, idx) => {
+      let tripCount = Number(s.tripCount);
+      if (isNaN(tripCount) || tripCount <= 0 || tripCount > 100) {
+        tripCount = 1;
+      }
+      let distanceKm = Number(s.distanceKm);
+      if (isNaN(distanceKm) || distanceKm < 0 || distanceKm > 50000) {
+        distanceKm = 150;
+      }
+
+      // Format shipmentNo as a strict 10-digit document shipment number (e.g. 2213517487)
+      let rawNo = (s.shipmentNo || '').trim();
+      let cleanShipmentNo = '';
+      if (/^\d{10}$/.test(rawNo)) {
+        cleanShipmentNo = rawNo;
+      } else {
+        const digits = rawNo.replace(/\D/g, '');
+        if (digits.length === 10) {
+          cleanShipmentNo = digits;
+        } else if (digits.length > 10) {
+          cleanShipmentNo = digits.slice(-10);
+        } else if (digits.length >= 5) {
+          if (digits.startsWith('2213')) {
+            cleanShipmentNo = digits.padEnd(10, '0').slice(0, 10);
+          } else {
+            cleanShipmentNo = `2213${digits.slice(-6).padStart(6, '0')}`;
+          }
+        } else {
+          cleanShipmentNo = `${2213517480 + (idx + 1)}`;
+        }
+      }
+
+      return {
+        ...s,
+        shipmentNo: cleanShipmentNo,
+        tripCount,
+        distanceKm,
+      };
+    });
+  }, [shipments]);
 
   // Filtered Shipments
   const filteredShipments = useMemo(() => {
-    return shipments.filter((item) => {
+    return sanitizedShipments.filter((item) => {
       if (filterFleet !== 'ALL' && item.contractGroup !== filterFleet) return false;
       if (filterYear !== 0 && item.year !== filterYear) return false;
       if (filterMonth !== 'ALL') {
@@ -170,7 +229,7 @@ export const TruckShipmentView: React.FC<TruckShipmentViewProps> = ({
       }
       return true;
     });
-  }, [shipments, filterFleet, filterYear, filterMonth, filterStatus, searchTerm]);
+  }, [sanitizedShipments, filterFleet, filterYear, filterMonth, filterStatus, searchTerm]);
 
   // Grouped Truck Summary Cards (ทะเบียนรถ + สถิติเที่ยววิ่ง 12 เดือน)
   const truckCardsData = useMemo(() => {
@@ -209,8 +268,8 @@ export const TruckShipmentView: React.FC<TruckShipmentViewProps> = ({
       };
     });
 
-    // Aggregate filtered year shipments
-    shipments.forEach((s) => {
+    // Aggregate filtered year shipments from sanitizedShipments
+    sanitizedShipments.forEach((s) => {
       if (filterYear !== 0 && s.year !== filterYear) return;
       if (filterFleet !== 'ALL' && s.contractGroup !== filterFleet) return;
       if (searchTerm.trim()) {
@@ -261,7 +320,7 @@ export const TruckShipmentView: React.FC<TruckShipmentViewProps> = ({
     });
 
     return Object.values(plateMap).sort((a, b) => b.totalTrips - a.totalTrips);
-  }, [shipments, uniqueTruckPlates, filterYear, filterFleet, searchTerm]);
+  }, [sanitizedShipments, uniqueTruckPlates, filterYear, filterFleet, searchTerm]);
 
   // Overall KPIs
   const stats = useMemo(() => {
@@ -275,7 +334,7 @@ export const TruckShipmentView: React.FC<TruckShipmentViewProps> = ({
   // Open Add Modal
   const handleOpenAddModal = () => {
     const nextNo = shipments.length + 1;
-    const autoNo = `SHP-2026-${String(nextNo).padStart(3, '0')}`;
+    const autoNo = `${2213908000 + nextNo}`;
     setEditingRecord(null);
     setFormData({
       shipmentNo: autoNo,
@@ -371,9 +430,9 @@ export const TruckShipmentView: React.FC<TruckShipmentViewProps> = ({
   // Export CSV
   const handleExportCSV = () => {
     let csv = '\uFEFF';
-    csv += 'เลขที่ Shipment,วันที่,กลุ่มสัญญา,ทะเบียนหัว,ทะเบียนหาง,พนักงานขับรถ,ต้นทาง,ปลายทาง,ประเภทสินค้า,เที่ยววิ่ง,ระยะทาง(กม.),สถานะ,หมายเหตุ\n';
+    csv += 'ทะเบียนรถ,ชื่อพนักงาน,กลุ่มงานหรือสัญญา,วัน/เดือน/ปี ที่ขนส่ง,Shipment Number,คลังต้นทาง (Plant Name),ลูกค้าปลายทาง (Customer Name),ทะเบียนหาง,ประเภทสินค้า,เที่ยววิ่ง,ระยะทาง(กม.),สถานะ,หมายเหตุ\n';
     filteredShipments.forEach((item) => {
-      csv += `"${item.shipmentNo}","${item.date}","${item.contractGroup}","${item.plate}","${item.trailerPlate || ''}","${item.driverName}","${item.origin}","${item.destination}","${item.productType || ''}",${item.tripCount},${item.distanceKm || 0},"${item.status}","${item.notes || ''}"\n`;
+      csv += `"${item.plate}","${item.driverName}","${item.contractGroup}","${item.date}","${item.shipmentNo}","${item.origin}","${item.destination}","${item.trailerPlate || ''}","${item.productType || ''}",${item.tripCount},${item.distanceKm || 0},"${item.status}","${item.notes || ''}"\n`;
     });
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -438,11 +497,89 @@ export const TruckShipmentView: React.FC<TruckShipmentViewProps> = ({
       const updated = [...newRecords, ...shipments];
       onUpdateShipments(updated);
       SHEStorage.setTruckShipments(updated);
+
+      SHEStorage.addImportLog({
+        systemName: 'FLEET',
+        moduleName: 'สถิติเที่ยววิ่ง (TRIP SHIPMENT - บันทึกเที่ยววิ่งรายเดือน)',
+        fileName: `บันทึกเที่ยววิ่งรายเดือน (${monthName} ${batchYear})`,
+        recordCount: newRecords.length,
+        status: 'SUCCESS',
+        details: `บันทึกเที่ยววิ่งรายเดือน (${monthName} ${batchYear}) จำนวน ${newRecords.length} ทะเบียนรถ`,
+      });
+
       alert(`บันทึกเที่ยววิ่งรายเดือน (${monthName} ${batchYear}) สำเร็จจำนวน ${newRecords.length} ทะเบียนรถ!`);
       setIsBatchMonthModalOpen(false);
     } else {
       alert('กรุณาระบุเที่ยววิ่งสำหรับอย่างน้อย 1 ทะเบียนรถ');
     }
+  };
+
+  // Parse date string to normalized ISO date, year, monthNo (supports YYYY-MM-DD, DD/MM/YYYY, BE 2569, Thai months)
+  const parseDateStringToISO = (rawDateStr: string) => {
+    if (!rawDateStr || !rawDateStr.trim()) {
+      const today = new Date();
+      return {
+        dateStr: today.toISOString().split('T')[0],
+        year: today.getFullYear(),
+        monthNo: today.getMonth() + 1,
+      };
+    }
+
+    const clean = rawDateStr.trim();
+
+    // YYYY-MM-DD or YYYY/MM/DD
+    const ymdMatch = clean.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+    if (ymdMatch) {
+      let year = Number(ymdMatch[1]);
+      const monthNo = Number(ymdMatch[2]);
+      const dayNo = Number(ymdMatch[3]);
+      if (year > 2400) year -= 543;
+      const isoDate = `${year}-${String(monthNo).padStart(2, '0')}-${String(dayNo).padStart(2, '0')}`;
+      return { dateStr: isoDate, year, monthNo };
+    }
+
+    // DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY
+    const dmyMatch = clean.match(/^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{4})/);
+    if (dmyMatch) {
+      const dayNo = Number(dmyMatch[1]);
+      const monthNo = Number(dmyMatch[2]);
+      let year = Number(dmyMatch[3]);
+      if (year > 2400) year -= 543;
+      const isoDate = `${year}-${String(monthNo).padStart(2, '0')}-${String(dayNo).padStart(2, '0')}`;
+      return { dateStr: isoDate, year, monthNo };
+    }
+
+    // Thai Short Month (e.g. 1 ส.ค. 2026 or 1 ส.ค. 2569)
+    const thaiMonthIndex = MONTH_SHORT_TH.findIndex((m) => clean.includes(m));
+    if (thaiMonthIndex >= 0) {
+      const monthNo = thaiMonthIndex + 1;
+      const digits = clean.match(/\d+/g) || [];
+      if (digits.length >= 2) {
+        let dayNo = Number(digits[0]);
+        let year = Number(digits[1]);
+        if (dayNo > 31 && year <= 31) {
+          const tmp = dayNo; dayNo = year; year = tmp;
+        }
+        if (year < 100) year += 2000;
+        if (year > 2400) year -= 543;
+        const isoDate = `${year}-${String(monthNo).padStart(2, '0')}-${String(dayNo).padStart(2, '0')}`;
+        return { dateStr: isoDate, year, monthNo };
+      }
+    }
+
+    // JS Date fallback
+    const jsDate = new Date(clean);
+    if (!isNaN(jsDate.getTime())) {
+      let year = jsDate.getFullYear();
+      if (year > 2400) year -= 543;
+      const monthNo = jsDate.getMonth() + 1;
+      const dayNo = jsDate.getDate();
+      const isoDate = `${year}-${String(monthNo).padStart(2, '0')}-${String(dayNo).padStart(2, '0')}`;
+      return { dateStr: isoDate, year, monthNo };
+    }
+
+    const fallbackYear = new Date().getFullYear();
+    return { dateStr: `${fallbackYear}-08-01`, year: fallbackYear, monthNo: 8 };
   };
 
   // Parse line to columns with auto-delimiter detection (comma, tab, semicolon, pipe)
@@ -454,7 +591,7 @@ export const TruckShipmentView: React.FC<TruckShipmentViewProps> = ({
     return line.split(delimiter).map((c) => c.trim().replace(/^["']|["']$/g, ''));
   };
 
-  // Universal File Reader Handler (Supports .csv, .xlsx, .xls, .txt, .tsv, .json, .dat, .ods, etc.)
+  // Universal File Reader Handler (Supports .xlsx, .xls, .csv, .txt, .tsv, .json, .dat, .ods, etc.)
   const handleFileSelect = async (file: File) => {
     if (!file) return;
     setIsLoadingFile(true);
@@ -466,12 +603,27 @@ export const TruckShipmentView: React.FC<TruckShipmentViewProps> = ({
       const arrayBuffer = await file.arrayBuffer();
       let parsedText = '';
 
-      // 1. Try parsing with SheetJS (XLSX) first for spreadsheet/structured files
+      // 1. Try parsing with SheetJS (XLSX) first for Excel (.xlsx, .xls) and spreadsheets
       try {
-        const workbook = XLSX.read(arrayBuffer, { type: 'array' });
+        const workbook = XLSX.read(arrayBuffer, { type: 'array', cellDates: true, dateNF: 'yyyy-mm-dd' });
         if (workbook && workbook.SheetNames.length > 0) {
           const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-          parsedText = XLSX.utils.sheet_to_csv(firstSheet, { FS: ',' });
+          const rawRows = XLSX.utils.sheet_to_json<any[]>(firstSheet, { header: 1, raw: false, dateNF: 'yyyy-mm-dd' });
+          if (rawRows && rawRows.length > 0) {
+            const csvLines = rawRows
+              .filter((row) => Array.isArray(row) && row.some((cell) => cell !== null && cell !== undefined && String(cell).trim() !== ''))
+              .map((row) =>
+                row.map((cell) => {
+                  const str = String(cell ?? '').trim();
+                  return str.includes(',') || str.includes('"') || str.includes('\n')
+                    ? `"${str.replace(/"/g, '""')}"`
+                    : str;
+                }).join(',')
+              );
+            parsedText = csvLines.join('\n');
+          } else {
+            parsedText = XLSX.utils.sheet_to_csv(firstSheet, { FS: ',' });
+          }
         }
       } catch (xlsxErr) {
         console.warn('XLSX read failed, attempting plain text reader:', xlsxErr);
@@ -503,6 +655,22 @@ export const TruckShipmentView: React.FC<TruckShipmentViewProps> = ({
 
       if (parsedText && parsedText.trim()) {
         setImportText(parsedText.trim());
+        const lowerHeader = parsedText.slice(0, 1500).toLowerCase();
+        if (
+          lowerHeader.includes('vehicle number') ||
+          lowerHeader.includes('vehicle') ||
+          lowerHeader.includes('fullname th') ||
+          lowerHeader.includes('shipment number') ||
+          lowerHeader.includes('plant name th') ||
+          lowerHeader.includes('customer name') ||
+          lowerHeader.includes('ทะเบียนรถ') ||
+          lowerHeader.includes('ชื่อพนักงาน') ||
+          lowerHeader.includes('วัน/เดือน/ปี') ||
+          lowerHeader.includes('คลังต้นทาง') ||
+          lowerHeader.includes('ลูกค้าปลายทาง')
+        ) {
+          setImportType('trips');
+        }
       } else {
         alert(`ไม่พบข้อมูลในไฟล์ ${file.name}`);
       }
@@ -517,71 +685,257 @@ export const TruckShipmentView: React.FC<TruckShipmentViewProps> = ({
   // Handle Import Process
   const handleImportData = () => {
     if (!importText.trim()) {
-      alert('กรุณาป้อนข้อมูล CSV หรือแนบไฟล์ข้อมูลนำเข้า');
+      alert('กรุณาป้อนข้อมูล CSV หรือแนบไฟล์ข้อมูลนำเข้า (Excel, CSV, TXT)');
       return;
     }
     const lines = importText.trim().split('\n').filter((l) => l.trim().length > 0);
     const newRecords: TruckShipmentRecord[] = [];
 
     if (importType === 'trips') {
-      // Import Individual Trips CSV / File
-      lines.forEach((line, idx) => {
-        if (idx === 0 && (line.includes('Shipment') || line.includes('วันที่') || line.includes('ทะเบียน'))) {
-          return;
+      // Import Individual Trips CSV / Excel File
+      let headerLineIndex = -1;
+      let fieldMap: { [key: string]: number } = {};
+
+      // Scan up to first 10 lines for header row
+      for (let i = 0; i < Math.min(10, lines.length); i++) {
+        const cols = parseLineToCols(lines[i]);
+        const lowerCols = cols.map((c) => c.trim().toLowerCase());
+
+        const isHeader = lowerCols.some(
+          (c) =>
+            c.includes('ทะเบียน') ||
+            c.includes('plate') ||
+            c.includes('vehicle') ||
+            c.includes('shipment') ||
+            c.includes('วันที่') ||
+            c.includes('date') ||
+            c.includes('driver') ||
+            c.includes('fullname') ||
+            c.includes('พนักงาน') ||
+            c.includes('ต้นทาง') ||
+            c.includes('origin') ||
+            c.includes('plant') ||
+            c.includes('ลูกค้า') ||
+            c.includes('customer') ||
+            c.includes('ปลายทาง') ||
+            c.includes('สัญญา') ||
+            c.includes('กลุ่มงาน') ||
+            c.includes('contract') ||
+            c.includes('สินค้า')
+        );
+
+        if (isHeader) {
+          headerLineIndex = i;
+          lowerCols.forEach((colText, idx) => {
+            if (colText.includes('ทะเบียนหาง') || colText.includes('trailer')) {
+              fieldMap['trailerPlate'] = idx;
+            } else if (colText.includes('vehicle number') || colText.includes('vehicle') || colText.includes('ทะเบียนรถ') || colText.includes('ทะเบียน') || colText.includes('plate') || colText.includes('รถ')) {
+              fieldMap['plate'] = idx;
+            } else if (colText.includes('fullname th') || colText.includes('fullname') || colText.includes('ชื่อพนักงาน') || colText.includes('พนักงาน') || colText.includes('driver') || colText.includes('คนขับ')) {
+              fieldMap['driverName'] = idx;
+            } else if (colText.includes('contract id') || colText.includes('กลุ่มงาน') || colText.includes('สัญญา') || colText.includes('contract') || colText.includes('fleet')) {
+              fieldMap['contractGroup'] = idx;
+            } else if (colText.includes('date') || colText.includes('วัน') || colText.includes('ขนส่ง')) {
+              fieldMap['date'] = idx;
+            } else if (colText.includes('shipment number') || colText.includes('shipment no') || colText.includes('shipment_no') || colText.includes('shipmentno') || colText.includes('shipment') || colText.includes('เลขที่') || colText.includes('ใบงาน') || colText.includes('ใบส่ง') || colText.includes('เอกสาร')) {
+              fieldMap['shipmentNo'] = idx;
+            } else if (colText.includes('plant name th') || colText.includes('plant name') || colText.includes('คลังต้นทาง') || colText.includes('plant') || colText.includes('ต้นทาง') || colText.includes('origin')) {
+              fieldMap['origin'] = idx;
+            } else if (colText.includes('customer name') || colText.includes('ลูกค้าปลายทาง') || colText.includes('ลูกค้า') || colText.includes('customer') || colText.includes('ปลายทาง') || colText.includes('destination')) {
+              fieldMap['destination'] = idx;
+            } else if (colText.includes('สินค้า') || colText.includes('product')) {
+              fieldMap['productType'] = idx;
+            } else if (colText.includes('เที่ยว') || colText.includes('trip') || colText.includes('จำนวน')) {
+              fieldMap['tripCount'] = idx;
+            } else if (colText.includes('ระยะทาง') || colText.includes('distance') || colText.includes('กม') || colText.includes('ไมล์') || colText.includes('mileage')) {
+              fieldMap['distanceKm'] = idx;
+            } else if (colText.includes('สถานะ') || colText.includes('status')) {
+              fieldMap['status'] = idx;
+            } else if (colText.includes('หมายเหตุ') || colText.includes('note') || colText.includes('remark')) {
+              fieldMap['notes'] = idx;
+            }
+          });
+          break;
         }
+      }
+
+      const dataLines = headerLineIndex >= 0 ? lines.slice(headerLineIndex + 1) : lines;
+
+      dataLines.forEach((line, idx) => {
         const cols = parseLineToCols(line);
-        if (cols.length >= 3) {
-          const shipmentNo = cols[0] || `SHP-IMP-${Date.now()}-${idx}`;
-          const dateStr = cols[1] || new Date().toISOString().split('T')[0];
-          const eventDate = new Date(dateStr);
-          const monthNo = isNaN(eventDate.getTime()) ? 8 : eventDate.getMonth() + 1;
-          const year = isNaN(eventDate.getTime()) ? 2026 : eventDate.getFullYear();
+        if (cols.length >= 2) {
+          let plate = 'นศ.70-0000';
+          let driverName = 'พนักงานขับรถ';
+          let contractGroup = 'COD-CLEAN/FUEL-SOUTH';
+          let rawDateStr = '';
+          let shipmentNo = `SHP-IMP-${Date.now()}-${idx}`;
+          let origin = 'คลังน้ำมัน';
+          let destination = 'สถานีบริการ';
+          let trailerPlate = '';
+          let productType = 'น้ำมันดีเซล B7';
+          let tripCount = 1;
+          let distanceKm = 150;
+          let fuelUsedLiters = 45;
+          let status = 'เสร็จสิ้น';
+          let notes = '';
+
+          if (headerLineIndex >= 0 && Object.keys(fieldMap).length > 0) {
+            if (fieldMap['plate'] !== undefined && cols[fieldMap['plate']]) plate = cols[fieldMap['plate']];
+            if (fieldMap['driverName'] !== undefined && cols[fieldMap['driverName']]) driverName = cols[fieldMap['driverName']];
+            if (fieldMap['contractGroup'] !== undefined && cols[fieldMap['contractGroup']]) contractGroup = cols[fieldMap['contractGroup']];
+            if (fieldMap['date'] !== undefined && cols[fieldMap['date']]) rawDateStr = cols[fieldMap['date']];
+            if (fieldMap['shipmentNo'] !== undefined && cols[fieldMap['shipmentNo']]) shipmentNo = cols[fieldMap['shipmentNo']];
+            if (fieldMap['origin'] !== undefined && cols[fieldMap['origin']]) origin = cols[fieldMap['origin']];
+            if (fieldMap['destination'] !== undefined && cols[fieldMap['destination']]) destination = cols[fieldMap['destination']];
+            if (fieldMap['trailerPlate'] !== undefined && cols[fieldMap['trailerPlate']]) trailerPlate = cols[fieldMap['trailerPlate']];
+            if (fieldMap['productType'] !== undefined && cols[fieldMap['productType']]) productType = cols[fieldMap['productType']];
+            
+            // Trip count validation (1 row = 1 trip)
+            if (fieldMap['tripCount'] !== undefined && cols[fieldMap['tripCount']]) {
+              const parsedTrip = Number(cols[fieldMap['tripCount']]);
+              tripCount = (!isNaN(parsedTrip) && parsedTrip > 0 && parsedTrip <= 100) ? parsedTrip : 1;
+            } else {
+              tripCount = 1;
+            }
+
+            // Distance validation
+            if (fieldMap['distanceKm'] !== undefined && cols[fieldMap['distanceKm']]) {
+              const parsedDist = Number(cols[fieldMap['distanceKm']]);
+              distanceKm = (!isNaN(parsedDist) && parsedDist >= 0 && parsedDist <= 10000) ? parsedDist : 150;
+            } else {
+              distanceKm = 150;
+            }
+
+            if (fieldMap['status'] !== undefined && cols[fieldMap['status']]) status = cols[fieldMap['status']];
+            if (fieldMap['notes'] !== undefined && cols[fieldMap['notes']]) notes = cols[fieldMap['notes']];
+          } else {
+            // Positional fallback:
+            const col0 = cols[0] || '';
+            const isCol0Plate = /[0-9]{2}-|นศ|กข|ฮฮ|สข|ภก|ทบ/.test(col0);
+
+            if (isCol0Plate) {
+              plate = cols[0] || 'นศ.70-0000';
+              driverName = cols[1] || 'พนักงานขับรถ';
+              contractGroup = cols[2] || 'COD-CLEAN/FUEL-SOUTH';
+              rawDateStr = cols[3] || '';
+              shipmentNo = cols[4] || `SHP-IMP-${Date.now()}-${idx}`;
+              origin = cols[5] || 'คลังน้ำมัน';
+              destination = cols[6] || 'สถานีบริการ / ลูกค้า';
+              trailerPlate = cols[7] || '';
+              productType = cols[8] || 'น้ำมันดีเซล B7';
+              const parsedT = Number(cols[9]);
+              tripCount = (!isNaN(parsedT) && parsedT > 0 && parsedT <= 100) ? parsedT : 1;
+              const parsedD = Number(cols[10]);
+              distanceKm = (!isNaN(parsedD) && parsedD >= 0 && parsedD <= 10000) ? parsedD : 150;
+              status = cols[11] || 'เสร็จสิ้น';
+              notes = cols[12] || '';
+            } else {
+              shipmentNo = cols[0] || `SHP-IMP-${Date.now()}-${idx}`;
+              rawDateStr = cols[1] || '';
+              contractGroup = cols[2] || 'COD-CLEAN/FUEL-SOUTH';
+              plate = cols[3] || 'นศ.70-0000';
+              trailerPlate = cols[4] || '';
+              driverName = cols[5] || 'พนักงานขับรถ';
+              origin = cols[6] || 'คลังน้ำมัน';
+              destination = cols[7] || 'สถานีบริการ / ลูกค้า';
+              productType = cols[8] || 'น้ำมันดีเซล B7';
+              const parsedT = Number(cols[9]);
+              tripCount = (!isNaN(parsedT) && parsedT > 0 && parsedT <= 100) ? parsedT : 1;
+              const parsedD = Number(cols[10]);
+              distanceKm = (!isNaN(parsedD) && parsedD >= 0 && parsedD <= 10000) ? parsedD : 150;
+              fuelUsedLiters = Number(cols[11]) || 45;
+              status = cols[12] || 'เสร็จสิ้น';
+              notes = cols[13] || '';
+            }
+          }
+
+          const parsedDate = parseDateStringToISO(rawDateStr);
+          const monthCode = MONTH_CODES[parsedDate.monthNo - 1] || 'AUG';
 
           newRecords.push({
             id: `shp-imp-${Date.now()}-${idx}`,
             shipmentNo,
-            date: dateStr,
-            month: MONTH_CODES[monthNo - 1] || 'AUG',
-            year,
-            monthNo,
-            contractGroup: cols[2] || 'COD-CLEAN/FUEL-SOUTH',
-            plate: cols[3] || 'นศ.70-0000',
-            trailerPlate: cols[4] || '',
-            driverName: cols[5] || 'พนักงานขับรถ',
-            origin: cols[6] || 'คลังน้ำมัน',
-            destination: cols[7] || 'สถานีบริการ',
-            productType: cols[8] || 'น้ำมันดีเซล B7',
-            tripCount: Number(cols[9]) || 1,
-            distanceKm: Number(cols[10]) || 150,
-            fuelUsedLiters: Number(cols[11]) || 45,
-            status: (cols[12] as any) || 'เสร็จสิ้น',
+            date: parsedDate.dateStr,
+            month: monthCode,
+            year: parsedDate.year,
+            monthNo: parsedDate.monthNo,
+            contractGroup,
+            plate,
+            trailerPlate,
+            driverName,
+            origin,
+            destination,
+            productType,
+            tripCount,
+            distanceKm,
+            fuelUsedLiters,
+            status: (status as any) || 'เสร็จสิ้น',
             importedAt: new Date().toLocaleString('th-TH'),
-            notes: cols[13] || '',
+            notes,
           });
         }
       });
     } else {
-      // Import Monthly Trip Matrix CSV / File (Plate, ContractGroup, Driver, Year, Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec)
-      lines.forEach((line, idx) => {
-        if (idx === 0 && (line.includes('Plate') || line.includes('ทะเบียน') || line.includes('Jan'))) {
-          return;
+      // Import Monthly Trip Matrix CSV / Excel File
+      let monthColIndices: { [monthNo: number]: number } = {};
+      let headerLineIndex = -1;
+
+      for (let i = 0; i < Math.min(10, lines.length); i++) {
+        const cols = parseLineToCols(lines[i]);
+        const lowerCols = cols.map((c) => c.trim().toLowerCase());
+
+        const isMatrixHeader = lowerCols.some(
+          (c) =>
+            c.includes('jan') ||
+            c.includes('feb') ||
+            c.includes('ม.ค.') ||
+            c.includes('มกราคม') ||
+            c.includes('ก.พ.') ||
+            c.includes('กุมภาพันธ์') ||
+            c.includes('plate') ||
+            c.includes('ทะเบียน')
+        );
+
+        if (isMatrixHeader) {
+          headerLineIndex = i;
+          lowerCols.forEach((colText, idx) => {
+            if (colText.includes('ม.ค.') || colText.includes('มกรา') || colText === 'jan' || colText.includes('january')) monthColIndices[1] = idx;
+            else if (colText.includes('ก.พ.') || colText.includes('กุมภาพันธ์') || colText === 'feb' || colText.includes('february')) monthColIndices[2] = idx;
+            else if (colText.includes('มี.ค.') || colText.includes('มีนา') || colText === 'mar' || colText.includes('march')) monthColIndices[3] = idx;
+            else if (colText.includes('เม.ย.') || colText.includes('เมษา') || colText === 'apr' || colText.includes('april')) monthColIndices[4] = idx;
+            else if (colText.includes('พ.ค.') || colText.includes('พฤษภา') || colText === 'may') monthColIndices[5] = idx;
+            else if (colText.includes('มิ.ย.') || colText.includes('มิถุนา') || colText === 'jun' || colText.includes('june')) monthColIndices[6] = idx;
+            else if (colText.includes('ก.ค.') || colText.includes('กรกฎา') || colText === 'jul' || colText.includes('july')) monthColIndices[7] = idx;
+            else if (colText.includes('ส.ค.') || colText.includes('สิงหา') || colText === 'aug' || colText.includes('august')) monthColIndices[8] = idx;
+            else if (colText.includes('ก.ย.') || colText.includes('กันยา') || colText === 'sep' || colText.includes('september')) monthColIndices[9] = idx;
+            else if (colText.includes('ต.ค.') || colText.includes('ตุลา') || colText === 'oct' || colText.includes('october')) monthColIndices[10] = idx;
+            else if (colText.includes('พ.ย.') || colText.includes('พฤศจิกา') || colText === 'nov' || colText.includes('november')) monthColIndices[11] = idx;
+            else if (colText.includes('ธ.ค.') || colText.includes('ธันวา') || colText === 'dec' || colText.includes('december')) monthColIndices[12] = idx;
+          });
+          break;
         }
+      }
+
+      const dataLines = headerLineIndex >= 0 ? lines.slice(headerLineIndex + 1) : lines;
+
+      dataLines.forEach((line, idx) => {
         const cols = parseLineToCols(line);
         if (cols.length >= 4) {
           const plate = cols[0];
           const contractGroup = cols[1] || 'COD-CLEAN/FUEL-SOUTH';
           const driverName = cols[2] || 'พนักงานขับรถ';
-          const year = Number(cols[3]) || 2026;
+          let year = Number(cols[3]) || 2026;
+          if (year > 2400) year -= 543;
 
-          // Months Jan - Dec are cols[4] to cols[15]
           for (let m = 1; m <= 12; m++) {
-            const tripVal = Number(cols[3 + m]) || 0;
+            const colIdx = monthColIndices[m] !== undefined ? monthColIndices[m] : 3 + m;
+            const tripVal = Number(cols[colIdx]) || 0;
             if (tripVal > 0) {
               const monthCode = MONTH_CODES[m - 1];
               const monthName = MONTH_NAMES_TH[m - 1];
               newRecords.push({
                 id: `shp-mimp-${plate}-${year}-${m}-${Date.now()}-${idx}`,
-                shipmentNo: `SHP-${year}${String(m).padStart(2, '0')}-${plate.replace(/[^0-9]/g, '')}`,
+                shipmentNo: `SHP-${year}${String(m).padStart(2, '0')}-${plate.replace(/[^0-9a-zA-Z]/g, '')}`,
                 date: `${year}-${String(m).padStart(2, '0')}-01`,
                 month: monthCode,
                 year,
@@ -610,7 +964,19 @@ export const TruckShipmentView: React.FC<TruckShipmentViewProps> = ({
       const updated = [...newRecords, ...shipments];
       onUpdateShipments(updated);
       SHEStorage.setTruckShipments(updated);
-      alert(`นำเข้าข้อมูลเที่ยววิ่งสำเร็จจำนวน ${newRecords.length} รายการ!`);
+
+      const totalAddedTrips = newRecords.reduce((sum, r) => sum + (Number(r.tripCount) || 1), 0);
+
+      SHEStorage.addImportLog({
+        systemName: 'FLEET',
+        moduleName: 'สถิติเที่ยววิ่ง (TRIP SHIPMENT - นำเข้าข้อมูล)',
+        fileName: attachedFileName || 'นำเข้าข้อความ/ไฟล์ Excel/CSV',
+        recordCount: newRecords.length,
+        status: 'SUCCESS',
+        details: `นำเข้าข้อมูลเที่ยววิ่งสำเร็จจำนวน ${newRecords.length} รายการ (รวม ${totalAddedTrips} เที่ยววิ่ง)`,
+      });
+
+      alert(`นำเข้าข้อมูลเที่ยววิ่งสำเร็จจำนวน ${newRecords.length} รายการ (รวม ${totalAddedTrips.toLocaleString()} เที่ยววิ่ง)! ระบบสะสมสถิติเที่ยววิ่งของทุกทะเบียนรถเรียบร้อยแล้ว`);
       setIsImportModalOpen(false);
       setImportText('');
       setAttachedFileName('');
@@ -624,14 +990,13 @@ export const TruckShipmentView: React.FC<TruckShipmentViewProps> = ({
   const handleCopyTemplate = () => {
     let template = '';
     if (importType === 'trips') {
-      template = `ShipmentNo, Date, ContractGroup, Plate, TrailerPlate, DriverName, Origin, Destination, ProductType, Trips, DistanceKm, FuelLiters, Status, Notes
-SHP-2026-101, 2026-08-01, COD-CLEAN/FUEL-SOUTH, นศ.70-5832, นศ.70-3801, นายสมชาย ดีงาม, คลังสุราษฎร์ธานี, หาดใหญ่, น้ำมันดีเซล B7, 2, 310, 95, เสร็จสิ้น, ขนส่งตามแผน
-SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, นายวิชัย มีสุข, คลังสงขลา, สนามบินภูเก็ต (HKT), น้ำมันเครื่องบิน Jet A-1, 1, 420, 130, เสร็จสิ้น, ขนส่งปกติ`;
+      template = `Vehicle Number, Fullname TH, Contract ID, Date, Shipment Number, Plant Name TH, Customer Name
+นศ.70-5832, นายสมชาย ดีงาม, COD-CLEAN/FUEL-SOUTH, 2026-08-01, 2213908381, คลังน้ำมันสุราษฎร์ธานี 2, สถานีเติมน้ำมันอากาศยานภูเก็ต
+นศ.70-5903, นายวิชัย มีสุข, STO/COD-AVIA-SOUTH, 2026-08-02, 2213908402, คลังน้ำมันสงขลา, สนามบินหาดใหญ่ (HDY)`;
     } else {
       template = `Plate, ContractGroup, DriverName, Year, Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec
 นศ.70-5832, COD-CLEAN/FUEL-SOUTH, นายสมชาย ดีงาม, 2026, 14, 18, 16, 20, 15, 19, 22, 5, 0, 0, 0, 0
-นศ.70-5903, STO/COD-AVIA-SOUTH, นายวิชัย มีสุข, 2026, 12, 14, 18, 15, 16, 13, 17, 3, 0, 0, 0, 0
-นศ.70-5599, COD-CLEAN/FUEL-SOUTH, นายประเสริฐ ชัยเจริญ, 2026, 15, 12, 18, 14, 16, 17, 21, 0, 0, 0, 0, 0`;
+นศ.70-5903, STO/COD-AVIA-SOUTH, นายวิชัย มีสุข, 2026, 12, 14, 18, 15, 16, 13, 17, 3, 0, 0, 0, 0`;
     }
     navigator.clipboard.writeText(template);
     setCopiedTemplate(true);
@@ -697,7 +1062,7 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
             </button>
 
             <button
-              onClick={handleClearAllShipments}
+              onClick={() => setIsClearAllModalOpen(true)}
               className="bg-rose-600/90 hover:bg-rose-500 text-white font-bold px-3.5 py-2 rounded-xl text-xs flex items-center space-x-1.5 shadow-sm transition-all cursor-pointer border border-rose-400"
               title="ลบข้อมูลเที่ยววิ่งทั้งหมด และรีเซ็ตเป็น 0"
             >
@@ -709,7 +1074,7 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         {/* Total Trips Card */}
         <div className="bg-gradient-to-br from-amber-50 via-amber-100/60 to-orange-50 border border-amber-300 rounded-2xl p-4 flex items-center justify-between shadow-sm">
           <div>
@@ -724,23 +1089,6 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
           </div>
           <div className="w-12 h-12 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center font-bold shadow-sm shrink-0">
             <Route className="w-6 h-6" />
-          </div>
-        </div>
-
-        {/* Total Distance Card */}
-        <div className="bg-gradient-to-br from-indigo-50 via-indigo-100/60 to-sky-50 border border-indigo-300 rounded-2xl p-4 flex items-center justify-between shadow-sm">
-          <div>
-            <p className="text-xs text-indigo-900 font-extrabold flex items-center space-x-1">
-              <MapPin className="w-4 h-4 text-indigo-700" />
-              <span>ระยะทางขนส่งรวม (Total Distance)</span>
-            </p>
-            <p className="text-3xl font-black text-indigo-950 mt-1 font-mono">
-              {stats.totalDistance.toLocaleString()} <span className="text-sm font-bold">กม.</span>
-            </p>
-            <p className="text-[11px] text-indigo-800 font-medium mt-0.5">ระยะทางรวมสะสม</p>
-          </div>
-          <div className="w-12 h-12 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold shadow-sm shrink-0">
-            <MapPin className="w-6 h-6" />
           </div>
         </div>
 
@@ -786,18 +1134,6 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
           {/* View Mode Switcher */}
           <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 self-start">
             <button
-              onClick={() => setViewMode('cards')}
-              className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                viewMode === 'cards'
-                  ? 'bg-amber-500 text-slate-950 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <LayoutGrid className="w-4 h-4" />
-              <span>1. การ์ดรายทะเบียน (Cards)</span>
-            </button>
-
-            <button
               onClick={() => setViewMode('matrix')}
               className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                 viewMode === 'matrix'
@@ -806,7 +1142,7 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
               }`}
             >
               <BarChart3 className="w-4 h-4" />
-              <span>2. สรุปรายเดือน (Monthly Matrix)</span>
+              <span>1. สรุปรายเดือน (Monthly Matrix)</span>
             </button>
 
             <button
@@ -818,7 +1154,7 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
               }`}
             >
               <TableIcon className="w-4 h-4" />
-              <span>3. ประวัติเที่ยววิ่ง (Table Log)</span>
+              <span>2. ประวัติเที่ยววิ่ง (Table Log)</span>
             </button>
           </div>
 
@@ -867,124 +1203,7 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
         </div>
       </div>
 
-      {/* VIEW MODE 1: TRUCK CARDS WITH MONTHLY TRIP BREAKDOWN */}
-      {viewMode === 'cards' && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-extrabold text-slate-900 flex items-center space-x-2">
-              <LayoutGrid className="w-4 h-4 text-amber-600" />
-              <span>การ์ดข้อมูลเที่ยววิ่งแยกตามทะเบียนรถ ({truckCardsData.length} ทะเบียน)</span>
-            </h3>
-            <span className="text-xs text-slate-500 font-medium">
-              แสดงสถิติเที่ยววิ่งสะสมและรายละเอียด 12 เดือน (ม.ค. - ธ.ค.)
-            </span>
-          </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {truckCardsData.length === 0 ? (
-              <div className="col-span-full bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-500">
-                <Truck className="w-12 h-12 text-slate-300 mx-auto mb-2" />
-                <p className="font-bold text-sm">ไม่พบทะเบียนรถตามเงื่อนไขที่เลือก</p>
-                <p className="text-xs text-slate-400 mt-1">กดปุ่ม "+ เพิ่มเที่ยววิ่ง" หรือ "นำเข้าข้อมูล" เพื่อเพิ่มสถิติ</p>
-              </div>
-            ) : (
-              truckCardsData.map((truck) => (
-                <div
-                  key={truck.plate}
-                  className="bg-white rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden flex flex-col group"
-                >
-                  {/* Card Header */}
-                  <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white p-4 relative">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center space-x-2">
-                          <span className="text-lg font-black font-mono text-amber-400 tracking-tight">
-                            {truck.plate}
-                          </span>
-                          {truck.trailerPlate && (
-                            <span className="text-[10px] bg-slate-700 text-slate-200 px-2 py-0.5 rounded border border-slate-600 font-mono">
-                              หาง: {truck.trailerPlate}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center space-x-1.5 text-xs text-slate-300 font-medium mt-1">
-                          <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>{truck.driverName}</span>
-                        </div>
-                      </div>
-
-                      <span className={`px-2.5 py-1 rounded-full text-[10px] font-black border uppercase tracking-wider ${
-                        truck.contractGroup.includes('STO')
-                          ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
-                          : 'bg-indigo-500/20 text-indigo-300 border-indigo-400/40'
-                      }`}>
-                        {truck.contractGroup.split('/')[0]}
-                      </span>
-                    </div>
-
-                    {/* Badge Cumulative Total */}
-                    <div className="mt-3 pt-2 border-t border-slate-700/80 flex items-center justify-between text-xs">
-                      <span className="text-slate-400 font-medium">รวมเที่ยววิ่งปี {filterYear === 0 ? '2026' : filterYear}:</span>
-                      <span className="bg-amber-500 text-slate-950 font-black font-mono px-2.5 py-0.5 rounded-lg shadow-sm">
-                        {truck.totalTrips.toLocaleString()} เที่ยว
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Card Body: Monthly Trips Breakdown Grid (ม.ค. - ธ.ค.) */}
-                  <div className="p-4 space-y-3 flex-1 flex flex-col justify-between">
-                    <div>
-                      <p className="text-[11px] font-extrabold text-slate-700 uppercase tracking-wider mb-2 flex items-center justify-between">
-                        <span>จำนวนเที่ยววิ่งรายเดือน (ม.ค. - ธ.ค.)</span>
-                        <span className="text-slate-400 font-normal">กม. รวม: {truck.totalDistance.toLocaleString()}</span>
-                      </p>
-
-                      {/* 12 Months Grid */}
-                      <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">
-                        {MONTH_SHORT_TH.map((mName, mIdx) => {
-                          const count = truck.monthlyTrips[mIdx] || 0;
-                          return (
-                            <div
-                              key={mName}
-                              className={`p-1.5 rounded-xl border text-center transition-colors ${
-                                count > 0
-                                  ? 'bg-amber-500/10 border-amber-400/50 text-amber-950 font-bold'
-                                  : 'bg-slate-50 border-slate-200 text-slate-400'
-                              }`}
-                            >
-                              <div className="text-[10px] text-slate-500 font-medium">{mName}</div>
-                              <div className={`text-xs font-mono font-black mt-0.5 ${count > 0 ? 'text-amber-950' : 'text-slate-300'}`}>
-                                {count > 0 ? `${count}` : '-'}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Latest Route info */}
-                    {truck.lastDate && (
-                      <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-[11px] space-y-1">
-                        <div className="flex items-center justify-between text-slate-500 font-medium">
-                          <span>เที่ยววิ่งล่าสุด:</span>
-                          <span className="font-mono text-slate-700">{truck.lastDate}</span>
-                        </div>
-                        {truck.latestOrigin && truck.latestDest && (
-                          <div className="text-slate-800 font-bold flex items-center space-x-1 truncate">
-                            <span className="truncate">{truck.latestOrigin}</span>
-                            <span className="text-amber-600 font-black">→</span>
-                            <span className="truncate">{truck.latestDest}</span>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
 
       {/* VIEW MODE 2: MONTHLY MATRIX PIVOT TABLE */}
       {viewMode === 'matrix' && (
@@ -993,10 +1212,10 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
             <div>
               <h3 className="text-sm font-extrabold text-slate-900 flex items-center space-x-2">
                 <BarChart3 className="w-4 h-4 text-amber-600" />
-                <span>ตารางสรุปจำนวนเที่ยววิ่งรายเดือน แยกตามทะเบียนรถ (Monthly Matrix Table)</span>
+                <span>ตารางสรุปจำนวนเที่ยววิ่งรายเดือน แยกตามทะเบียนรถ (สรุปจำนวน เที่ยววิ่ง/ครั้ง)</span>
               </h3>
               <p className="text-xs text-slate-500 font-medium mt-0.5">
-                เปรียบเทียบจำนวนเที่ยววิ่งมกราคม - ธันวาคม สำหรับปี {filterYear === 0 ? '2026' : filterYear}
+                นับจากรายการทะเบียน 1 ทะเบียน ต่อ 1 เที่ยว ในแนวคอลัมน์แนวตั้ง (มกราคม - ธันวาคม ปี {filterYear === 0 ? '2026' : filterYear})
               </p>
             </div>
           </div>
@@ -1007,12 +1226,12 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
                 <tr className="bg-slate-100 text-slate-700 uppercase font-black tracking-wider border-b border-slate-200">
                   <th className="py-3 px-3">ลำดับ</th>
                   <th className="py-3 px-3">ทะเบียนรถ</th>
-                  <th className="py-3 px-3">กลุ่มสัญญา</th>
+                  <th className="py-3 px-3">กลุ่มงาน/สัญญา</th>
                   <th className="py-3 px-3">พนักงานขับรถ</th>
                   {MONTH_SHORT_TH.map((m) => (
                     <th key={m} className="py-3 px-2 text-center">{m}</th>
                   ))}
-                  <th className="py-3 px-3 text-center bg-amber-100 text-amber-950">รวมเที่ยววิ่ง</th>
+                  <th className="py-3 px-3 text-center bg-amber-100 text-amber-950 whitespace-nowrap">รวมเที่ยววิ่ง/ครั้ง</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-slate-800 font-medium">
@@ -1048,10 +1267,10 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
                         <td
                           key={mIdx}
                           className={`py-3 px-2 text-center font-mono font-bold ${
-                            count > 0 ? 'bg-amber-50/60 text-amber-950' : 'text-slate-300'
+                            count > 0 ? 'bg-amber-50/60 text-amber-950' : 'text-slate-400'
                           }`}
                         >
-                          {count > 0 ? count : '-'}
+                          {count}
                         </td>
                       ))}
 
@@ -1069,18 +1288,18 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
                 <tfoot>
                   <tr className="bg-slate-900 text-white font-bold text-xs border-t-2 border-slate-700">
                     <td colSpan={4} className="py-3 px-3 text-right uppercase font-black">
-                      รวมเที่ยววิ่งทุกทะเบียน:
+                      สรุปรวมจำนวนเที่ยววิ่ง (เที่ยววิ่ง/ครั้ง):
                     </td>
                     {Array.from({ length: 12 }).map((_, mIdx) => {
                       const colSum = truckCardsData.reduce((sum, t) => sum + (t.monthlyTrips[mIdx] || 0), 0);
                       return (
                         <td key={mIdx} className="py-3 px-2 text-center font-mono font-black text-amber-400">
-                          {colSum > 0 ? colSum : '-'}
+                          {colSum}
                         </td>
                       );
                     })}
-                    <td className="py-3 px-3 text-center font-mono font-black text-amber-400 bg-slate-950 text-sm">
-                      {truckCardsData.reduce((sum, t) => sum + t.totalTrips, 0).toLocaleString()}
+                    <td className="py-3 px-3 text-center font-mono font-black text-amber-400 bg-slate-950 text-xs whitespace-nowrap">
+                      {truckCardsData.reduce((sum, t) => sum + t.totalTrips, 0).toLocaleString()} ครั้ง
                     </td>
                   </tr>
                 </tfoot>
@@ -1109,24 +1328,22 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-100 text-slate-700 uppercase font-black tracking-wider border-b border-slate-200">
-                  <th className="py-3 px-3">ลำดับ</th>
-                  <th className="py-3 px-3">เลขที่ Shipment</th>
-                  <th className="py-3 px-3">วันที่</th>
-                  <th className="py-3 px-3">กลุ่มสัญญา</th>
+                  <th className="py-3 px-3 text-center">ลำดับ</th>
                   <th className="py-3 px-3">ทะเบียนรถ</th>
-                  <th className="py-3 px-3">พนักงานขับรถ</th>
-                  <th className="py-3 px-3">เส้นทาง (ต้นทาง → ปลายทาง)</th>
-                  <th className="py-3 px-3">สินค้า</th>
+                  <th className="py-3 px-3">ชื่อพนักงาน</th>
+                  <th className="py-3 px-3">กลุ่มงานหรือสัญญา</th>
+                  <th className="py-3 px-3">วัน/เดือน/ปี ที่ขนส่ง</th>
+                  <th className="py-3 px-3">Shipment Number</th>
+                  <th className="py-3 px-3">คลังต้นทาง (Plant Name)</th>
+                  <th className="py-3 px-3">ลูกค้าปลายทาง (Customer Name)</th>
                   <th className="py-3 px-3 text-center">เที่ยววิ่ง</th>
-                  <th className="py-3 px-3 text-right">ระยะทาง (กม.)</th>
-                  <th className="py-3 px-3 text-center">สถานะ</th>
                   <th className="py-3 px-3 text-center">จัดการ</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-slate-800 font-medium">
                 {filteredShipments.length === 0 ? (
                   <tr>
-                    <td colSpan={12} className="py-12 text-center text-slate-500">
+                    <td colSpan={10} className="py-12 text-center text-slate-500">
                       ไม่พบประวัติเที่ยววิ่งตามเงื่อนไขที่เลือก
                     </td>
                   </tr>
@@ -1134,8 +1351,13 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
                   filteredShipments.map((item, idx) => (
                     <tr key={item.id} className="hover:bg-amber-50/40 transition-colors">
                       <td className="py-3 px-3 font-mono text-slate-500 text-center">{idx + 1}</td>
-                      <td className="py-3 px-3 font-bold text-indigo-950 font-mono">{item.shipmentNo}</td>
-                      <td className="py-3 px-3 font-mono text-slate-600">{item.date}</td>
+                      <td className="py-3 px-3 font-bold text-slate-900">
+                        <div>{item.plate}</div>
+                        {item.trailerPlate && (
+                          <div className="text-[10px] text-slate-500 font-normal">หาง: {item.trailerPlate}</div>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 font-semibold text-slate-800">{item.driverName}</td>
                       <td className="py-3 px-3">
                         <span className={`inline-block px-2 py-0.5 rounded text-[11px] font-bold ${
                           item.contractGroup.includes('STO')
@@ -1145,44 +1367,13 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
                           {item.contractGroup}
                         </span>
                       </td>
-                      <td className="py-3 px-3 font-bold text-slate-900">
-                        <div>{item.plate}</div>
-                        {item.trailerPlate && (
-                          <div className="text-[10px] text-slate-500 font-normal">หาง: {item.trailerPlate}</div>
-                        )}
-                      </td>
-                      <td className="py-3 px-3 font-semibold text-slate-800">{item.driverName}</td>
-                      <td className="py-3 px-3">
-                        <div className="flex items-center space-x-1 text-slate-900 font-bold">
-                          <span>{item.origin}</span>
-                          <span className="text-amber-600 font-black">→</span>
-                          <span>{item.destination}</span>
-                        </div>
-                      </td>
-                      <td className="py-3 px-3 text-slate-600 font-medium">{item.productType || '-'}</td>
+                      <td className="py-3 px-3 font-mono text-slate-600">{item.date}</td>
+                      <td className="py-3 px-3 font-bold text-indigo-950 font-mono">{item.shipmentNo}</td>
+                      <td className="py-3 px-3 font-bold text-slate-900">{item.origin}</td>
+                      <td className="py-3 px-3 font-bold text-slate-900">{item.destination}</td>
                       <td className="py-3 px-3 text-center">
                         <span className="inline-block bg-amber-100 text-amber-950 font-black font-mono px-2 py-0.5 rounded border border-amber-300">
                           {item.tripCount} เที่ยว
-                        </span>
-                      </td>
-                      <td className="py-3 px-3 text-right font-mono font-extrabold text-slate-900">
-                        {(item.distanceKm || 0).toLocaleString()} กม.
-                      </td>
-                      <td className="py-3 px-3 text-center">
-                        <span className={`inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                          item.status === 'เสร็จสิ้น'
-                            ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                            : item.status === 'กำลังขนส่ง'
-                            ? 'bg-amber-100 text-amber-800 border-amber-300 animate-pulse'
-                            : item.status === 'รอดำเนินการ'
-                            ? 'bg-slate-100 text-slate-700 border-slate-300'
-                            : 'bg-rose-100 text-rose-800 border-rose-300'
-                        }`}>
-                          {item.status === 'เสร็จสิ้น' && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
-                          {item.status === 'กำลังขนส่ง' && <Clock className="w-3 h-3 text-amber-600" />}
-                          {item.status === 'รอดำเนินการ' && <AlertCircle className="w-3 h-3 text-slate-500" />}
-                          {item.status === 'ยกเลิก' && <XCircle className="w-3 h-3 text-rose-600" />}
-                          <span>{item.status}</span>
                         </span>
                       </td>
                       <td className="py-3 px-3 text-center">
@@ -1522,18 +1713,6 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
             <div className="flex items-center space-x-2 bg-slate-100 p-1 rounded-xl">
               <button
                 type="button"
-                onClick={() => setImportType('monthly_matrix')}
-                className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                  importType === 'monthly_matrix'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                1. สรุปเที่ยววิ่งรายเดือนของแต่ละทะเบียน (Monthly Matrix)
-              </button>
-
-              <button
-                type="button"
                 onClick={() => setImportType('trips')}
                 className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
                   importType === 'trips'
@@ -1541,15 +1720,27 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                2. ประวัติเที่ยววิ่งรายวัน (Daily Trip Logs)
+                1. ประวัติเที่ยววิ่งรายวัน (Daily Trip Logs - รายทะเบียน)
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setImportType('monthly_matrix')}
+                className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                  importType === 'monthly_matrix'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                2. สรุปเที่ยววิ่งรายเดือนสะสม (Monthly Matrix)
               </button>
             </div>
 
             <div className="flex items-center justify-between">
               <p className="text-xs font-bold text-slate-800">
-                {importType === 'monthly_matrix'
-                  ? 'รูปแบบคอลัมน์ CSV สรุปรายเดือน (Plate, ContractGroup, DriverName, Year, Jan..Dec):'
-                  : 'รูปแบบคอลัมน์ CSV เที่ยววิ่งรายวัน (ShipmentNo, Date, ContractGroup, Plate...):'}
+                {importType === 'trips'
+                  ? 'รูปแบบคอลัมน์ CSV/Excel รายการเที่ยววิ่ง (ทะเบียนรถ, ชื่อพนักงาน, กลุ่มงานหรือสัญญา, วัน/เดือน/ปี ที่ขนส่ง, Shipment Number, คลังต้นทาง, ลูกค้าปลายทาง):'
+                  : 'รูปแบบคอลัมน์ CSV/Excel สรุปรายเดือน (Plate, ContractGroup, DriverName, Year, Jan..Dec):'}
               </p>
               <button
                 type="button"
@@ -1562,19 +1753,24 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
             </div>
 
             <div className="bg-slate-900 text-slate-200 p-3 rounded-xl font-mono text-[11px] overflow-x-auto leading-relaxed">
-              {importType === 'monthly_matrix' ? (
+              {importType === 'trips' ? (
+                <div>
+                  <span className="text-emerald-400">Vehicle Number (ทะเบียนรถ), Fullname TH (ชื่อพนักงาน), Contract ID (กลุ่มงานหรือสัญญา), Date (วัน/เดือน/ปี ที่ขนส่ง), Shipment Number, Plant Name TH (คลังต้นทาง), Customer Name (ลูกค้าปลายทาง)</span>
+                  <br />
+                  <span className="text-slate-400">นศ.70-5832, นายสมชาย ดีงาม, COD-CLEAN/FUEL-SOUTH, 2026-08-01, 2213908381, คลังน้ำมันสุราษฎร์ธานี 2, สถานีเติมน้ำมันอากาศยานภูเก็ต</span>
+                </div>
+              ) : (
                 <div>
                   <span className="text-emerald-400">Plate, ContractGroup, DriverName, Year, Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec</span>
                   <br />
                   <span className="text-slate-400">นศ.70-5832, COD-CLEAN/FUEL-SOUTH, นายสมชาย ดีงาม, 2026, 14, 18, 16, 20, 15, 19, 22, 5, 0, 0, 0, 0</span>
                 </div>
-              ) : (
-                <div>
-                  <span className="text-emerald-400">ShipmentNo, Date, ContractGroup, Plate, TrailerPlate, DriverName, Origin, Destination, ProductType, Trips, DistanceKm, FuelLiters, Status, Notes</span>
-                  <br />
-                  <span className="text-slate-400">SHP-2026-101, 2026-08-01, COD-CLEAN/FUEL-SOUTH, นศ.70-5832, นศ.70-3801, นายสมชาย ดีงาม, คลังสุราษฎร์ธานี, หาดใหญ่, ดีเซล B7, 2, 310, 95, เสร็จสิ้น, ขนส่งปกติ</span>
-                </div>
               )}
+            </div>
+
+            <div className="bg-amber-50 border border-amber-200 p-2.5 rounded-xl text-xs text-amber-900 font-medium flex items-center space-x-2">
+              <span className="font-extrabold text-amber-700 shrink-0">💡 หลักการนับเที่ยววิ่ง:</span>
+              <span>ระบบจะนับทุก 1 รายการทะเบียนในไฟล์เป็น 1 เที่ยววิ่ง (1 ครั้ง) ในแนวคอลัมน์แนวตั้ง และสรุปยอดเที่ยววิ่งรายเดือนให้อัตโนมัติ</span>
             </div>
 
             {/* File Attachment Upload Zone - Supports ALL Extensions */}
@@ -1666,6 +1862,49 @@ SHP-2026-102, 2026-08-02, STO/COD-AVIA-SOUTH, นศ.70-5903, นศ.70-3812, �
               >
                 ยืนยันการนำเข้าข้อมูล
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Clear All / Reset Confirmation Modal */}
+      {isClearAllModalOpen && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-rose-200 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            <div className="p-6 text-center space-y-4">
+              <div className="w-16 h-16 rounded-2xl bg-rose-100 border border-rose-200 flex items-center justify-center text-rose-600 mx-auto shadow-inner">
+                <RotateCcw className="w-8 h-8 text-rose-600" />
+              </div>
+              
+              <div>
+                <h3 className="text-lg font-black text-slate-900">
+                  ยืนยันการล้างข้อมูลและรีเซ็ตเที่ยววิ่งเป็น 0
+                </h3>
+                <p className="text-xs text-slate-600 mt-2 leading-relaxed">
+                  คุณกำลังจะลบข้อมูลรายการเที่ยววิ่งทั้งหมดจำนวน <span className="font-extrabold text-rose-600 font-mono text-sm">{shipments.length} รายการ</span> และรีเซ็ตสถิติเที่ยววิ่งสะสมทุกทะเบียนรถกลับเป็น <span className="font-extrabold text-rose-600">0 เที่ยว</span>
+                </p>
+                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5 mt-3 font-medium">
+                  ⚠️ การดำเนินการนี้จะลบรายการเที่ยววิ่งทั้งหมดในระบบ แต่ท่านสามารถบันทึกหรือนำเข้าข้อมูลใหม่ได้ทันที
+                </p>
+              </div>
+
+              <div className="flex items-center justify-center space-x-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsClearAllModalOpen(false)}
+                  className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer transition-colors"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearAllShipments}
+                  className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-extrabold shadow-md hover:shadow-lg cursor-pointer transition-all flex items-center space-x-1.5"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>ยืนยันรีเซ็ตเป็น 0</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

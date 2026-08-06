@@ -254,6 +254,7 @@ export interface IvmsAlarmRecord {
   totalAlarm: number;
   plate?: string;
   driverName?: string;
+  totalMileageKm?: number;
   importedAt?: string;
 }
 

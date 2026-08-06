@@ -182,7 +182,38 @@ export function getAlarmTypeForEvent(rawEvent?: string, systemName?: string): st
     return 'Attention off road';
   }
 
-  // 1. Safety Alarm & Trip Count
+  // 1. Checking Alarm (System & Equipment check)
+  if (
+    clean.includes('MDVR') ||
+    clean.includes('mdvr') ||
+    clean.includes('กล้อง') ||
+    clean.includes('camera') ||
+    clean.includes('HDD') ||
+    clean.includes('hdd') ||
+    clean.includes('SD') ||
+    clean.includes('sd') ||
+    clean.includes('GPS') ||
+    clean.includes('gps') ||
+    clean.includes('3G') ||
+    clean.includes('3g') ||
+    clean.includes('4G') ||
+    clean.includes('5G') ||
+    clean.includes('ระบบไฟ') ||
+    clean.includes('ลัดวงจร') ||
+    clean.includes('ซิมการ์ด') ||
+    clean.includes('ซิม') ||
+    clean.includes('รบกวนสัญญาณ') ||
+    clean.includes('ขาดหาย') ||
+    clean.includes('ถอด') ||
+    clean.includes('หลุดหลวม') ||
+    clean.includes('ไม่พร้อมใช้งาน') ||
+    clean.includes('ไม่พร้อม') ||
+    clean.includes('อุปกรณ์')
+  ) {
+    return 'Checking alarm';
+  }
+
+  // 2. Safety Alarm & Trip Count
   if (
     clean.includes('เที่ยววิ่ง') ||
     clean.includes('จำนวนเที่ยว') ||
@@ -205,7 +236,7 @@ export function getAlarmTypeForEvent(rawEvent?: string, systemName?: string): st
     return 'Safety alarm';
   }
 
-  // 2. Abnormal Alarm
+  // 3. Abnormal Alarm
   if (
     clean.includes('ไม่ได้รูดบัตร') ||
     clean.includes('ไม่รูดบัตร') ||
@@ -217,41 +248,11 @@ export function getAlarmTypeForEvent(rawEvent?: string, systemName?: string): st
     clean.includes('จอดนอกจุด') ||
     clean.includes('ออกนอกเส้นทาง') ||
     clean.includes('นอกเส้นทาง') ||
-    clean.includes('สวิตซ์ปิดกล้อง') ||
-    clean.includes('สวิทซ์ปิดกล้อง') ||
     clean.includes('พื้นที่ห้ามเข้า') ||
     clean.includes('Blacklist') ||
     clean.includes('ถูกระงับ')
   ) {
     return 'Abnormal alarm';
-  }
-
-  // 3. Checking Alarm
-  if (
-    clean.includes('MDVR') ||
-    clean.includes('กล้อง') ||
-    clean.includes('ปิดกล้อง') ||
-    clean.includes('กล้องดับ') ||
-    clean.includes('HDD') ||
-    clean.includes('SD') ||
-    clean.includes('GPS') ||
-    clean.includes('3G') ||
-    clean.includes('4G') ||
-    clean.includes('5G') ||
-    clean.includes('ระบบไฟ') ||
-    clean.includes('ลัดวงจร') ||
-    clean.includes('ซิมการ์ด') ||
-    clean.includes('ซิม') ||
-    clean.includes('รบกวนสัญญาณ') ||
-    clean.includes('ขาดหาย') ||
-    clean.includes('สัญญาณ') ||
-    clean.includes('ถอด') ||
-    clean.includes('หลุดหลวม') ||
-    clean.includes('ไม่พร้อมใช้งาน') ||
-    clean.includes('ไม่พร้อม') ||
-    clean.includes('อุปกรณ์')
-  ) {
-    return 'Checking alarm';
   }
 
   return 'Checking alarm';
@@ -299,11 +300,30 @@ export function normalizeEventName(rawEvent?: string): string {
   if (clean.includes('ไม่ได้รูดบัตร') || clean === 'ไม่รูดบัตร') {
     return 'ไม่ได้รูดบัตร';
   }
-  if (clean.includes('ระบบไฟ') && clean.includes('GPS')) {
+  if (clean.includes('3G') || clean.includes('3g') || (clean.includes('สัญญาณ') && (clean.includes('3G') || clean.includes('3g')))) {
+    return 'สัญญาณ 3G ขาดหายต่อเนื่อง';
+  }
+  if (clean.includes('รบกวน') || clean.toLowerCase().includes('jamming')) {
+    return 'มีการรบกวนสัญญาณ GPS';
+  }
+  if (clean.includes('ลัดวงจร')) {
+    return 'อุปกรณ์ GPS ลัดวงจร';
+  }
+  if (clean.includes('ซิม') || clean.toLowerCase().includes('sim')) {
+    return 'การเชื่อมต่อซิมการ์ดของ GPS ผิดปกติ';
+  }
+  if (clean.includes('ระบบไฟ')) {
     return 'ระบบไฟ GPS ผิดปกติ';
   }
-  if (clean.includes('GPS') && (clean.includes('ถอด') || clean.includes('หลุดหลวม'))) {
+  if (clean.includes('ถอด') || clean.includes('หลุดหลวม')) {
     return 'GPS ถูกถอด/หลุดหลวม';
+  }
+  if (
+    clean.includes('GPS') ||
+    clean.includes('gps') ||
+    clean.includes('จีพีเอส')
+  ) {
+    return 'สัญญาณ GPS ขาดหายต่อเนื่อง';
   }
   if (clean.toLowerCase().includes('fatigue') && clean.includes('ไม่พร้อม')) {
     return 'FATIGUE ไม่พร้อมใช้งาน';
@@ -840,42 +860,84 @@ export function normalizeVehiclePlate(rawPlate?: string): string {
   if (!str || str === '-' || str === 'ALL' || str === 'null' || str === 'undefined' || /^(sheet|table|page|default|main|data|sheet\d+|table\d+)$/i.test(str)) {
     return '-';
   }
+
+  // License plates MUST contain at least one digit
+  if (!/\d/.test(str)) {
+    return '-';
+  }
+
   // Remove parenthetical notes like (หัว), (หาง), [หัว]
   str = str.replace(/\s*[\(\[\{].*?[\)\]\}]/g, '').trim();
   str = str.replace(/(ทะเบียนหัว|ทะเบียนหาง|หัวลาก|หางลาก)$/g, '').trim();
 
-  // Reject small pure sequence numbers (e.g. 1, 2, 3... 999) without hyphens or Thai letters
+  // Reject if it contains contract group keywords, headers, or alarm events even if digits are attached
+  const lower = str.toLowerCase();
+  if (
+    lower.includes('cod-clean') ||
+    lower.includes('fuel-south') ||
+    lower.includes('avia-south') ||
+    lower.includes('sto/cod') ||
+    lower.includes('contract') ||
+    lower.includes('group') ||
+    lower.includes('กลุ่ม') ||
+    lower.includes('สัญญา') ||
+    lower.includes('ศูนย์') ||
+    lower.includes('คลัง') ||
+    lower.includes('สาขา') ||
+    lower.includes('total') ||
+    lower.includes('summary') ||
+    lower.includes('alarm') ||
+    lower.includes('checking') ||
+    lower.includes('safety') ||
+    lower.includes('abnormal') ||
+    lower.includes('fatigue') ||
+    lower.includes('event') ||
+    lower.includes('เหตุการณ์') ||
+    lower.includes('ประเภท') ||
+    lower.includes('จำนวน') ||
+    lower.includes('ครั้ง')
+  ) {
+    return '-';
+  }
+
+  // Reject small pure sequence numbers (1 to 3 digits like 1, 2, 35, 88)
   if (/^\d{1,3}$/.test(str)) {
     return '-';
   }
+
+  // Reject dates like "16-30 มิถุนายน 69" or "2026-06-15" or "15/06/2026"
+  if (
+    /jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกรา|กุมภา|มีนา|เมษา|พฤษภา|มิถุนา|กรกฎา|สิงหา|กันยา|ตุลา|พฤศจิกา|ธันวา/i.test(str) ||
+    /^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/.test(str) ||
+    /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}/.test(str)
+  ) {
+    return '-';
+  }
+
   // Remove excessive whitespace
   str = str.replace(/\s+/g, '');
 
-  // 6 digits like "705823" -> "นศ.70-5823"
-  if (/^\d{6}$/.test(str)) {
-    return str.replace(/^(\d{2})(\d{4})$/, 'นศ.$1-$2');
+  // 1. Thai plate with prefix e.g. "นศ704330", "นศ.704330", "นศ70-4330", "นศ.70-4330", "1กข704330", "1กข.70-4330"
+  const thaiMatch = str.match(/^(\d?[ก-ฮ]{1,3})\.?[/_\s-]?(\d{2})[/_\s-]?(\d{4})$/);
+  if (thaiMatch) {
+    const [, thaiPrefix, digits2, digits4] = thaiMatch;
+    return `${thaiPrefix}.${digits2}-${digits4}`;
   }
-  // 4 digits like "5823" -> "นศ.70-5823"
+
+  // 2. Pure 6 digits or 2 digits-4 digits without prefix e.g. "704330", "70-4330", "70/4330", "70_4330" -> "นศ.70-4330"
+  const digits6Match = str.match(/^(\d{2})[/_\s-]?(\d{4})$/);
+  if (digits6Match) {
+    return `นศ.${digits6Match[1]}-${digits6Match[2]}`;
+  }
+
+  // 3. Pure 4 digits e.g. "4330" -> "นศ.70-4330"
   if (/^\d{4}$/.test(str)) {
     return `นศ.70-${str}`;
   }
 
-  // Standardize "70/5823", "70_5823", "70 5823" -> "70-5823"
-  if (/^\d{2}[/_\s-]\d{4}$/.test(str)) {
-    str = str.replace(/^(\d{2})[/_\s-](\d{4})$/, '70-$2');
-  }
-
-  // Standardize "70-XXXX" to "นศ.70-XXXX"
-  if (/^\d{2}\-\d{4}$/.test(str)) {
-    return `นศ.${str}`;
-  }
-  // Standardize "นศ70-XXXX" to "นศ.70-XXXX"
-  if (/^นศ\d{2}\-\d{4}$/.test(str)) {
-    return str.replace(/^นศ/, 'นศ.');
-  }
-  // Standardize "นศ.70XXXX" to "นศ.70-XXXX"
-  if (/^นศ\.?\d{6}$/.test(str)) {
-    return str.replace(/^นศ\.?(\d{2})(\d{4})$/, 'นศ.$1-$2');
+  // 4. Standardize any general "นศ70-XXXX" or "นศ.70XXXX" or "นศ70XXXX"
+  if (/^นศ\.?\d{2}-?\d{4}$/.test(str)) {
+    return str.replace(/^นศ\.?(\d{2})-?(\d{4})$/, 'นศ.$1-$2');
   }
 
   return str;
@@ -1268,31 +1330,28 @@ export function inferMissingDriverNamesPass<T extends Record<string, any>>(
 ): T[] {
   if (!records || records.length === 0) return records;
 
-  // Quick check if any record actually needs driver inference
-  let needsInference = false;
-  for (let i = 0; i < records.length; i++) {
-    if (!isValidRealDriverName(records[i]?.driverName)) {
-      needsInference = true;
-      break;
-    }
-  }
-  if (!needsInference) return records;
-
   // Pre-indexed lookup HashMaps (O(N) initialization)
   const sameDayMap = new Map<string, Map<string, number>>();
   const sameMonthMap = new Map<string, Map<string, number>>();
-  const fleetMap = new Map<string, string>();
-  const fallbackPlateMap = new Map<string, string>();
+  const fleetMap = new Map<string, string>(); // plate -> driverName
+  const fleetDriverToPlateMap = new Map<string, string>(); // driverName -> plate
+  const fallbackPlateMap = new Map<string, string>(); // plate -> driverName
+  const poolDriverToPlateMap = new Map<string, string>(); // driverName -> plate
 
-  // 1. Populate Vehicle Fleet Lookup Map
+  // 1. Populate Vehicle Fleet Lookup Maps
   if (vehicleFleet && vehicleFleet.length > 0) {
     for (let i = 0; i < vehicleFleet.length; i++) {
       const f = vehicleFleet[i];
-      if (isValidRealDriverName(f?.driverName)) {
-        const p = String(f.plate || f.vehiclePlate || '').replace(/[\s\-\.\/]/g, '').toUpperCase();
-        if (p && !fleetMap.has(p)) {
-          fleetMap.set(p, String(f.driverName).trim());
+      const normP = normalizeVehiclePlate(f?.plate || f?.vehiclePlate);
+      const drv = String(f?.driverName || '').trim();
+      if (normP !== '-') {
+        const rawPKey = normP.replace(/[\s\-\.\/]/g, '').toUpperCase();
+        if (isValidRealDriverName(drv) && !fleetMap.has(rawPKey)) {
+          fleetMap.set(rawPKey, drv);
         }
+      }
+      if (isValidRealDriverName(drv) && normP !== '-' && !fleetDriverToPlateMap.has(drv)) {
+        fleetDriverToPlateMap.set(drv, normP);
       }
     }
   }
@@ -1304,20 +1363,25 @@ export function inferMissingDriverNamesPass<T extends Record<string, any>>(
     const r = pool[i];
     if (!r) continue;
     const name = r.driverName;
-    if (!isValidRealDriverName(name)) continue;
-    const normName = String(name).trim();
+    const normName = isValidRealDriverName(name) ? String(name).trim() : '';
 
-    const plate = String(r.plate || r.vehiclePlate || '').replace(/[\s\-\.\/]/g, '').toUpperCase();
-    if (!plate || plate === '-' || plate === 'ALL') continue;
+    const normP = normalizeVehiclePlate(r.plate || r.vehiclePlate);
+    const rawPKey = normP !== '-' ? normP.replace(/[\s\-\.\/]/g, '').toUpperCase() : '';
 
-    if (!fallbackPlateMap.has(plate)) {
-      fallbackPlateMap.set(plate, normName);
+    if (normName && normP !== '-' && !poolDriverToPlateMap.has(normName)) {
+      poolDriverToPlateMap.set(normName, normP);
+    }
+
+    if (!normName || !rawPKey) continue;
+
+    if (!fallbackPlateMap.has(rawPKey)) {
+      fallbackPlateMap.set(rawPKey, normName);
     }
 
     // Same Day Map Key
     const dateKey = getRecordNormalizedDateStr(r);
     if (dateKey) {
-      const dayKey = `${plate}|${dateKey}`;
+      const dayKey = `${rawPKey}|${dateKey}`;
       let daySubMap = sameDayMap.get(dayKey);
       if (!daySubMap) {
         daySubMap = new Map<string, number>();
@@ -1331,7 +1395,7 @@ export function inferMissingDriverNamesPass<T extends Record<string, any>>(
     const mStr = r.month ? String(r.month).toUpperCase() : '';
     const yr = r.year || '';
     if (mNo || mStr) {
-      const monthKey = `${plate}|${mNo || mStr}|${yr}`;
+      const monthKey = `${rawPKey}|${mNo || mStr}|${yr}`;
       let monthSubMap = sameMonthMap.get(monthKey);
       if (!monthSubMap) {
         monthSubMap = new Map<string, number>();
@@ -1355,38 +1419,61 @@ export function inferMissingDriverNamesPass<T extends Record<string, any>>(
     return topName;
   };
 
-  // 3. Fast O(1) per-item driver inference replacement
+  // 3. Fast O(1) per-item driver & plate inference replacement
   return records.map((r) => {
-    if (isValidRealDriverName(r.driverName)) return r;
+    let cleanPlate = normalizeVehiclePlate(r.plate || r.vehiclePlate);
+    const drvName = isValidRealDriverName(r.driverName) ? String(r.driverName).trim() : '';
 
-    const plate = String(r.plate || r.vehiclePlate || '').replace(/[\s\-\.\/]/g, '').toUpperCase();
-    if (!plate || plate === '-' || plate === 'ALL') return r;
-
-    // Level 1: Priority match on EXACT SAME DAY
-    const dateKey = getRecordNormalizedDateStr({ date: r.date || r.incidentDate || r.dateTime || r.importedAt });
-    if (dateKey) {
-      const dayDriver = getTopDriverName(sameDayMap.get(`${plate}|${dateKey}`));
-      if (dayDriver) return { ...r, driverName: dayDriver };
+    // If plate is missing or contract group string, infer plate from driver name
+    if (cleanPlate === '-' && drvName) {
+      const inferredP = fleetDriverToPlateMap.get(drvName) || poolDriverToPlateMap.get(drvName);
+      if (inferredP) {
+        cleanPlate = inferredP;
+      }
     }
 
-    // Level 2: Match on SAME MONTH & YEAR
-    const mNo = r.monthNo;
-    const mStr = r.month ? String(r.month).toUpperCase() : '';
-    const yr = r.year || '';
-    if (mNo || mStr) {
-      const monthDriver = getTopDriverName(sameMonthMap.get(`${plate}|${mNo || mStr}|${yr}`));
-      if (monthDriver) return { ...r, driverName: monthDriver };
+    let inferredDriver = r.driverName;
+
+    // If driver name is missing, infer driver from plate
+    if (!drvName && cleanPlate !== '-') {
+      const rawPKey = cleanPlate.replace(/[\s\-\.\/]/g, '').toUpperCase();
+
+      // Level 1: Priority match on EXACT SAME DAY
+      const dateKey = getRecordNormalizedDateStr({ date: r.date || r.incidentDate || r.dateTime || r.importedAt });
+      if (dateKey) {
+        const dayDriver = getTopDriverName(sameDayMap.get(`${rawPKey}|${dateKey}`));
+        if (dayDriver) inferredDriver = dayDriver;
+      }
+
+      // Level 2: Match on SAME MONTH & YEAR
+      if (!isValidRealDriverName(inferredDriver)) {
+        const mNo = r.monthNo;
+        const mStr = r.month ? String(r.month).toUpperCase() : '';
+        const yr = r.year || '';
+        if (mNo || mStr) {
+          const monthDriver = getTopDriverName(sameMonthMap.get(`${rawPKey}|${mNo || mStr}|${yr}`));
+          if (monthDriver) inferredDriver = monthDriver;
+        }
+      }
+
+      // Level 3: Check Vehicle Fleet Registry
+      if (!isValidRealDriverName(inferredDriver)) {
+        const fleetDriver = fleetMap.get(rawPKey);
+        if (fleetDriver) inferredDriver = fleetDriver;
+      }
+
+      // Level 4: Fallback any candidate record for that plate
+      if (!isValidRealDriverName(inferredDriver)) {
+        const fallbackDriver = fallbackPlateMap.get(rawPKey);
+        if (fallbackDriver) inferredDriver = fallbackDriver;
+      }
     }
 
-    // Level 3: Check Vehicle Fleet Registry
-    const fleetDriver = fleetMap.get(plate);
-    if (fleetDriver) return { ...r, driverName: fleetDriver };
-
-    // Level 4: Fallback any candidate record for that plate
-    const fallbackDriver = fallbackPlateMap.get(plate);
-    if (fallbackDriver) return { ...r, driverName: fallbackDriver };
-
-    return r;
+    return {
+      ...r,
+      plate: cleanPlate !== '-' ? cleanPlate : undefined,
+      driverName: isValidRealDriverName(inferredDriver) ? inferredDriver : (r.driverName || undefined),
+    };
   });
 }
 

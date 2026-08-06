@@ -291,7 +291,7 @@ export const SafetyPlanView: React.FC<SafetyPlanViewProps> = ({
               </h1>
             </div>
             <p className="text-xs text-slate-400 mt-1">
-              ตารางบริหารและติดตามแผนงานความปลอดภัยประจำปี 2026 สอดคล้องเชื่อมโยงกับการอบรม, การตรวจประเมิน, กฎหมาย, และการจัดการความเสี่ยง
+              ตารางบริหารและติดตามแผนงานความปลอดภัย สอดคล้องเชื่อมโยงกับการอบรม, การตรวจประเมิน, กฎหมาย, และการจัดการความเสี่ยง
             </p>
           </div>
 
@@ -484,7 +484,7 @@ export const SafetyPlanView: React.FC<SafetyPlanViewProps> = ({
           <div className="p-4 bg-slate-950/80 border-b border-slate-800 flex justify-between items-center">
             <h2 className="text-sm font-bold text-white flex items-center">
               <Calendar className="w-4 h-4 text-emerald-400 mr-2" />
-              แผนงานแม่บทความปลอดภัยประจำปี 2026 (12-Month Safety Master Action Plan)
+              แผนงานแม่บทความปลอดภัย (12-Month Safety Master Action Plan)
             </h2>
             <span className="text-[11px] text-slate-400">
               แสดง {filteredPlans.length} จาก {plans.length} แผนงาน

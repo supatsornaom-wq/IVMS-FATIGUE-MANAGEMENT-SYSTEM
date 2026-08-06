@@ -32,7 +32,7 @@ import { VehicleFleetItem, IvmsAlarmRecord, TruckAlarmRecord } from '../types';
 import { INITIAL_VEHICLE_FLEET } from '../data/ivmsData';
 import { exportToExcel } from '../utils/excelExporter';
 import { SHEStorage } from '../utils/storage';
-import { normalizePlateValue, normalizeContractGroup, sanitizeErrorMessage } from '../utils/alarmUtils';
+import { normalizePlateValue, normalizeVehiclePlate, normalizeContractGroup, sanitizeErrorMessage } from '../utils/alarmUtils';
 import { parseDocumentUnified } from '../utils/documentParser';
 
 interface VehicleFleetViewProps {
@@ -52,9 +52,13 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
 }) => {
   // Initialize state from props or storage
   const [fleetList, setFleetList] = useState<VehicleFleetItem[]>(() => {
-    if (vehicles !== undefined) return vehicles;
-    const saved = systemName === 'FATIGUE' ? SHEStorage.getFatigueVehicleFleet() : SHEStorage.getVehicleFleet();
-    return saved !== null && saved !== undefined ? saved : [];
+    const raw = vehicles !== undefined ? vehicles : (
+      systemName === 'FATIGUE' ? SHEStorage.getFatigueVehicleFleet() : SHEStorage.getVehicleFleet()
+    ) || [];
+    return raw.map((item) => ({
+      ...item,
+      plate: normalizeVehiclePlate(item.plate),
+    }));
   });
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -119,7 +123,7 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
 
       const formatted: VehicleFleetItem[] = rawRecords
         .map((r) => {
-          const plate = normalizePlateValue(r.plate || '');
+          const plate = normalizeVehiclePlate(r.plate || '');
           if (!plate || plate === '-') return null;
 
           return {
@@ -175,7 +179,7 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
       return;
     }
     if (vehicles) {
-      setFleetList(vehicles);
+      setFleetList(vehicles.map((v) => ({ ...v, plate: normalizeVehiclePlate(v.plate) })));
     }
   }, [vehicles]);
 
@@ -276,14 +280,17 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
       return;
     }
 
+    const normPlate = normalizeVehiclePlate(formData.plate);
+    const vehicleData = { ...formData, plate: normPlate };
+
     pushToHistory();
     let updatedList: VehicleFleetItem[];
     if (editingVehicle) {
       // Edit existing
       updatedList = fleetList.map((item) =>
-        item.plate === editingVehicle.plate ? { ...formData } : item
+        item.plate === editingVehicle.plate ? { ...vehicleData } : item
       );
-      updateFleet(updatedList, `บันทึกการแก้ไขรถทะเบียน ${formData.plate} เรียบร้อยแล้ว`);
+      updateFleet(updatedList, `บันทึกการแก้ไขรถทะเบียน ${normPlate} เรียบร้อยแล้ว`);
 
       SHEStorage.addImportLog({
         systemName: 'FLEET',
@@ -292,17 +299,17 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
         recordCount: 1,
         updatedCount: 1,
         status: 'SUCCESS',
-        details: `แก้ไขข้อมูลรถทะเบียน: ${formData.plate} (${formData.driverName || 'ไม่ระบุ พขร.'})`,
+        details: `แก้ไขข้อมูลรถทะเบียน: ${normPlate} (${vehicleData.driverName || 'ไม่ระบุ พขร.'})`,
       });
     } else {
       // Add new - check duplicate plate
-      const exists = fleetList.some((item) => item.plate.trim() === formData.plate.trim());
+      const exists = fleetList.some((item) => normalizePlateValue(item.plate) === normalizePlateValue(normPlate));
       if (exists) {
         alert('ทะเบียนรถนี้มีอยู่ในระบบแล้ว');
         return;
       }
-      updatedList = [formData, ...fleetList];
-      updateFleet(updatedList, `เพิ่มรถทะเบียน ${formData.plate} เข้าสู่ระบบเรียบร้อยแล้ว`);
+      updatedList = [vehicleData, ...fleetList];
+      updateFleet(updatedList, `เพิ่มรถทะเบียน ${normPlate} เข้าสู่ระบบเรียบร้อยแล้ว`);
 
       SHEStorage.addImportLog({
         systemName: 'FLEET',
@@ -311,7 +318,7 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
         recordCount: 1,
         addedCount: 1,
         status: 'SUCCESS',
-        details: `เพิ่มยานพาหนะใหม่ทะเบียน: ${formData.plate} (${formData.type})`,
+        details: `เพิ่มยานพาหนะใหม่ทะเบียน: ${normPlate} (${vehicleData.type})`,
       });
     }
 
@@ -380,6 +387,40 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
           if (key && key !== 'ALL') {
             if (map[key] === undefined) {
               map[key] = Number(item.totalAlarm) || 0;
+            }
+          }
+        }
+      });
+    }
+
+    return map;
+  }, [truckAlarms, ivmsData]);
+
+  const liveMileageByPlateMap = useMemo(() => {
+    const map: { [plateKey: string]: number } = {};
+
+    if (ivmsData && ivmsData.length > 0) {
+      ivmsData.forEach((item) => {
+        if (item.plate) {
+          const key = normalizePlateValue(item.plate);
+          if (key && key !== 'ALL') {
+            const mileage = Number(item.totalMileageKm) || 0;
+            if (mileage > 0) {
+              map[key] = Math.max(map[key] || 0, mileage);
+            }
+          }
+        }
+      });
+    }
+
+    if (truckAlarms && truckAlarms.length > 0) {
+      truckAlarms.forEach((item) => {
+        if (item.plate) {
+          const key = normalizePlateValue(item.plate);
+          if (key && key !== 'ALL') {
+            const mileage = Number((item as any).totalMileageKm) || 0;
+            if (mileage > 0) {
+              map[key] = Math.max(map[key] || 0, mileage);
             }
           }
         }
@@ -467,7 +508,20 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
     }
   };
 
-  const totalMileage = filteredFleet.reduce((sum, f) => sum + (f.totalMileageKm || 0), 0);
+  const getVehicleMileage = useCallback(
+    (f: VehicleFleetItem) => {
+      if (isLiveLinked) {
+        const key = normalizePlateValue(f.plate);
+        if (key && liveMileageByPlateMap[key] !== undefined && liveMileageByPlateMap[key] > 0) {
+          return liveMileageByPlateMap[key];
+        }
+      }
+      return f.totalMileageKm || 0;
+    },
+    [isLiveLinked, liveMileageByPlateMap]
+  );
+
+  const totalMileage = filteredFleet.reduce((sum, f) => sum + getVehicleMileage(f), 0);
 
   // Calculate vehicle alarms depending on whether live link is ON or OFF
   const getVehicleAlarms = useCallback(
@@ -495,11 +549,10 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
   const handleExport = () => {
     const data = filteredFleet.map((f) => ({
       'ทะเบียนรถ (Plate)': f.plate,
-      'ประเภทรถ (Type)': f.type,
       'กลุ่มสัญญา (Contract Group)': f.contractGroup,
       'พนักงานขับรถ (Driver)': f.driverName,
       'จำนวน Alarm สะสม': getVehicleAlarms(f),
-      'ระยะทางสะสม (km)': f.totalMileageKm,
+      'ระยะทางสะสม (km)': getVehicleMileage(f),
       'วันที่ตรวจล่าสุด': f.lastInspectionDate,
       'สถานะตัวรถ': f.status,
     }));
@@ -764,7 +817,7 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="ค้นหาทะเบียน, พนักงานขับรถ, ประเภทรถ..."
+              placeholder="ค้นหาทะเบียน, พนักงานขับรถ..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full bg-slate-950 border border-slate-700 rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 font-medium"
@@ -839,7 +892,6 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
                   />
                 </th>
                 <th className="py-3.5 px-3">ทะเบียนรถ</th>
-                <th className="py-3.5 px-3">ประเภทรถ</th>
                 <th className="py-3.5 px-3">กลุ่มสัญญา</th>
                 <th className="py-3.5 px-3">พนักงานขับรถประจำคัน</th>
                 <th className="py-3.5 px-3 text-right">ระยะทางสะสม (KM)</th>
@@ -877,7 +929,6 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
                       />
                     </td>
                     <td className="py-3 px-3 font-bold text-slate-900 font-mono text-sm">{fleet.plate}</td>
-                    <td className="py-3 px-3 text-slate-700 font-medium">{fleet.type}</td>
                     <td className="py-3 px-3">
                       <span className="px-2.5 py-1 rounded bg-slate-100 border border-slate-300 text-[10px] font-bold text-slate-800">
                         {fleet.contractGroup}
@@ -885,7 +936,7 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
                     </td>
                     <td className="py-3 px-3 text-slate-900 font-bold">{fleet.driverName}</td>
                     <td className="py-3 px-3 text-right font-mono text-emerald-700 font-bold text-sm">
-                      {fleet.totalMileageKm.toLocaleString()}
+                      {getVehicleMileage(fleet).toLocaleString()}
                     </td>
                     <td className="py-3 px-3 text-right font-mono text-amber-700 font-black text-sm">
                       {getVehicleAlarms(fleet).toLocaleString()}
@@ -1381,7 +1432,6 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
                         <th className="p-3">#</th>
                         <th className="p-3">ป้ายทะเบียน</th>
                         <th className="p-3">พนักงานขับรถ (พขร.)</th>
-                        <th className="p-3">ประเภทรถ</th>
                         <th className="p-3">กลุ่มสัญญา</th>
                         <th className="p-3 text-right">ไมล์สะสม (กม.)</th>
                       </tr>
@@ -1392,7 +1442,6 @@ export const VehicleFleetView: React.FC<VehicleFleetViewProps> = ({
                           <td className="p-3 text-slate-500 font-medium">{i + 1}</td>
                           <td className="p-3 font-bold text-sky-400">{v.plate}</td>
                           <td className="p-3 text-slate-200">{v.driverName || '-'}</td>
-                          <td className="p-3 text-slate-300">{v.type}</td>
                           <td className="p-3">
                             <span className="px-2 py-0.5 bg-slate-800 border border-slate-700 rounded text-[11px] font-semibold text-slate-300">
                               {v.contractGroup}

@@ -307,9 +307,10 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
             contractGroup: normalizeContractGroupUtil(r.contractGroup, `${plate} ${driverName}`),
             alarmType,
             event,
-            totalAlarm: (cleanEventId || r.eventDate || r.date) ? 1 : (Number(r.totalAlarm) > 0 ? Number(r.totalAlarm) : 1),
+            totalAlarm: Number(r.totalAlarm) > 0 ? Number(r.totalAlarm) : 1,
             plate: plate !== '-' ? plate : undefined,
             driverName: driverName !== '-' ? driverName : undefined,
+            totalMileageKm: Number(r.totalMileageKm) > 0 ? Number(r.totalMileageKm) : (Number(r.totalMileage) > 0 ? Number(r.totalMileage) : (Number(r.mileage) > 0 ? Number(r.mileage) : undefined)),
           };
         })
         .filter((r: IvmsAlarmRecord) => {
@@ -324,16 +325,19 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
       const fleetList = systemName === 'FATIGUE' ? SHEStorage.getFatigueVehicleFleet() : SHEStorage.getVehicleFleet();
       const inferredFormatted = inferMissingDriverNamesPass(formatted, fleetList, dataList);
 
-      // Group records by vehicle plate (and event, month, year) to consolidate counts based on vehicle plate occurrences in document
+      // Group records by vehicle plate, group, driver, event, month, year to consolidate counts
       const aggregatedMap = new Map<string, IvmsAlarmRecord>();
       inferredFormatted.forEach((item) => {
         const p = item.plate && item.plate !== '-' ? normalizeVehiclePlate(item.plate) : 'ไม่ระบุทะเบียน';
+        const groupKey = item.contractGroup && item.contractGroup !== '-' ? item.contractGroup : '';
+        const driverKey = item.driverName && item.driverName !== 'ไม่ระบุชื่อ พขร.' && item.driverName !== '-' ? item.driverName : '';
+        const eventIdKey = item.eventId ? item.eventId : '';
         const normEv = normalizeEventName(item.event || 'เหตุการณ์ทั่วไป') || 'เหตุการณ์ทั่วไป';
         const mInfo = normalizeMonthNameAndNo(item.month || item.monthNo || item.eventDate);
         const mName = mInfo.month || 'ไม่ระบุเดือน';
         const yVal = normalizeYearValue(item.year || item.eventDate || 2026);
 
-        const key = `${p}_${normEv}_${mName}_${yVal}`;
+        const key = eventIdKey ? `ID_${eventIdKey}` : `${p}_${groupKey}_${driverKey}_${normEv}_${mName}_${yVal}`;
         const itemAlarmCount = Math.max(1, Number(item.totalAlarm) || 1);
 
         if (!aggregatedMap.has(key)) {
@@ -707,7 +711,7 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
             บันทึกสถิติการเกิด Alarm ระบบ {systemName} ({systemName} Alarm Raw Data & Logs)
           </h1>
           <p className="text-xs text-slate-300 font-medium mt-1.5">
-            ข้อมูลจากระบบติดตามพฤติกรรมการขับขี่ {systemName} (COD-CLEAN/FUEL-SOUTH + STO-COD/AVIA-SOUTH) ประจำปี 2569
+            ข้อมูลจากระบบติดตามพฤติกรรมการขับขี่ {systemName} (COD-CLEAN/FUEL-SOUTH + STO-COD/AVIA-SOUTH)
           </p>
         </div>
 
@@ -1341,7 +1345,7 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
                 />
                 <div className="mt-2 space-y-1">
                   <p className="text-[11px] text-slate-600 font-bold">
-                    {systemName === 'FATIGUE' ? '⚡ เลือกด่วนเหตุการณ์ FATIGUE:' : '⚡ เลือกด่วนหมวดหมู่ความเร็วเกินกำหนด:'}
+                    {systemName === 'FATIGUE' ? '⚡ เลือกด่วนเหตุการณ์ FATIGUE:' : '⚡ เลือกด่วนเหตุการณ์ IVMS / Checking alarm:'}
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {systemName === 'FATIGUE' ? (
@@ -1398,6 +1402,45 @@ export const IvmsAlarmView: React.FC<IvmsAlarmViewProps> = ({
                       </>
                     ) : (
                       <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormData({
+                              ...formData,
+                              event: 'MDVR ไม่พร้อมใช้งาน',
+                              alarmType: 'Checking alarm',
+                            })
+                          }
+                          className="px-2.5 py-1 bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-800 text-[11px] font-bold rounded-lg cursor-pointer transition-colors"
+                        >
+                          + MDVR ไม่พร้อมใช้งาน
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormData({
+                              ...formData,
+                              event: 'กล้องไม่พร้อมใช้งาน',
+                              alarmType: 'Checking alarm',
+                            })
+                          }
+                          className="px-2.5 py-1 bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-800 text-[11px] font-bold rounded-lg cursor-pointer transition-colors"
+                        >
+                          + กล้องไม่พร้อมใช้งาน
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFormData({
+                              ...formData,
+                              event: 'HDD ไม่พร้อมใช้งาน',
+                              alarmType: 'Checking alarm',
+                            })
+                          }
+                          className="px-2.5 py-1 bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-800 text-[11px] font-bold rounded-lg cursor-pointer transition-colors"
+                        >
+                          + HDD ไม่พร้อมใช้งาน
+                        </button>
                         <button
                           type="button"
                           onClick={() =>

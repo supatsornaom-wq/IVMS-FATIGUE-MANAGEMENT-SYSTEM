@@ -164,16 +164,20 @@ export default function App() {
       }
     });
 
-    const plateAlarmsSumMap: { [plate: string]: { total: number; driverName?: string; contractGroup?: string } } = {};
+    const plateAlarmsSumMap: { [plate: string]: { total: number; maxMileage: number; driverName?: string; contractGroup?: string } } = {};
 
     updatedList.forEach((r) => {
       if (r.plate) {
         const normP = normalizePlateValue(r.plate);
         if (normP && normP !== 'ALL') {
           if (!plateAlarmsSumMap[normP]) {
-            plateAlarmsSumMap[normP] = { total: 0, driverName: r.driverName, contractGroup: r.contractGroup };
+            plateAlarmsSumMap[normP] = { total: 0, maxMileage: 0, driverName: r.driverName, contractGroup: r.contractGroup };
           }
           plateAlarmsSumMap[normP].total += Number(r.totalAlarm) || 0;
+          const rMileage = Number(r.totalMileageKm) || 0;
+          if (rMileage > 0) {
+            plateAlarmsSumMap[normP].maxMileage = Math.max(plateAlarmsSumMap[normP].maxMileage, rMileage);
+          }
           if (!plateAlarmsSumMap[normP].driverName && r.driverName) {
             plateAlarmsSumMap[normP].driverName = r.driverName;
           }
@@ -187,6 +191,7 @@ export default function App() {
         fleetMap.set(normP, {
           ...existing,
           totalAlarms: info.total,
+          totalMileageKm: info.maxMileage > 0 ? info.maxMileage : (existing.totalMileageKm || 0),
           driverName: existing.driverName || info.driverName || 'พนักงานขับรถ',
           contractGroup: existing.contractGroup || normalizeContractGroup(info.contractGroup || '', normP),
         });
@@ -196,7 +201,7 @@ export default function App() {
           type: 'รถหัวลากเทรลเลอร์',
           contractGroup: normalizeContractGroup(info.contractGroup || 'COD-CLEAN/FUEL-SOUTH', normP),
           driverName: info.driverName || 'พนักงานขับรถ',
-          totalMileageKm: 0,
+          totalMileageKm: info.maxMileage || 0,
           totalAlarms: info.total,
           lastInspectionDate: new Date().toISOString().split('T')[0],
           status: 'พร้อมใช้งาน',
@@ -482,6 +487,7 @@ export default function App() {
               customIvmsData={ivmsAlarms}
               vehicles={vehicles}
               truckAlarms={truckAlarms}
+              truckShipments={truckShipments}
               onNavigateToTruckStats={() => setActiveTab('truck_stats')}
             />
           )}
@@ -500,6 +506,7 @@ export default function App() {
               onUpdateVehicles={handleUpdateVehicles}
               ivmsData={ivmsAlarms}
               truckAlarms={truckAlarms}
+              truckShipments={truckShipments}
             />
           )}
 
@@ -541,6 +548,7 @@ export default function App() {
               customIvmsData={fatigueAlarms}
               vehicles={fatigueVehicles}
               truckAlarms={fatigueTruckAlarms}
+              truckShipments={truckShipments}
               systemName="FATIGUE"
               onNavigateToTruckStats={() => setActiveTab('fatigue_truck_stats')}
             />

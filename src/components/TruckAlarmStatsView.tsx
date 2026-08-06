@@ -407,7 +407,8 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
       return `ช่วงวันที่ ${importStartDate} ถึง ${importEndDate} เวลา ${importTime} น.`;
     }
   };
-  const [autoDeduplicate, setAutoDeduplicate] = useState<boolean>(false);
+  const [autoDeduplicate, setAutoDeduplicate] = useState<boolean>(true);
+  const [importStrategy, setImportStrategy] = useState<'update' | 'accumulate' | 'append'>('update');
   const [importText, setImportText] = useState<string>('');
   const [isParsingFile, setIsParsingFile] = useState<boolean>(false);
   const [uploadedFileName, setUploadedFileName] = useState<string>('');
@@ -466,6 +467,13 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
 
     const fleet = systemName === 'FATIGUE' ? SHEStorage.getFatigueVehicleFleet() : SHEStorage.getVehicleFleet();
 
+    const isSpecificSubTopicSelected = Boolean(
+      selectedSubTopic &&
+      selectedSubTopic !== 'ทั้งหมด' &&
+      selectedSubTopic !== 'ALL' &&
+      selectedSubTopic !== 'เหตุการณ์ทั้งหมด'
+    );
+
     const mapped = validRows.map((r, idx) => {
       const rawPlate = r.plate || r.vehiclePlate || r['Plate'] || r['plate'] || r['ทะเบียน'] || r['ทะเบียนรถ'] || r['ป้ายทะเบียน'] || r['เลขทะเบียน'];
       let plateNormalized = normalizeVehiclePlate(rawPlate !== undefined && rawPlate !== null ? String(rawPlate) : '');
@@ -500,33 +508,33 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
       let mInfo = normalizeMonthNameAndNo(rawMonthInput, fileContext);
 
       const year = normalizeYearValue(r.year || r['YEAR'] || r['Year'] || r['ปี'] || r['เดือน/ปี'] || rawDate, fileContext);
-      const totalAlarm = (r.eventId || r.eventDate || r.lat || r.lng)
-        ? 1
-        : (Number(r.totalAlarm || r['Total alarm'] || r['จำนวนครั้ง'] || r['Count'] || r['จำนวน']) > 0
-          ? Number(r.totalAlarm || r['Total alarm'] || r['จำนวนครั้ง'] || r['Count'] || r['จำนวน'])
-          : 1);
 
-      let finalEvent = selectedSubTopic || 'เหตุการณ์ทั่วไป';
-      let finalType = selectedGroup;
+      let rawAlarmVal = Number.NaN;
+      if (r.totalAlarm !== undefined && r.totalAlarm !== null && String(r.totalAlarm).trim() !== '') {
+        rawAlarmVal = Number(String(r.totalAlarm).replace(/,/g, ''));
+      } else {
+        const altCount = r['Total alarm'] || r['Total Alarm'] || r['จำนวนครั้ง'] || r['จำนวน (ครั้ง)'] || r['จำนวน'] || r['จำนวนเหตุการณ์'] || r['ยอดรวม'] || r['รวมทั้งสิ้น'] || r['Count'] || r['count'] || r['total_alarm'] || r['occurrences'] || r['Occurrences'] || r['Freq'] || r['frequency'] || r['ครั้ง'] || r['รวม'];
+        if (altCount !== undefined && altCount !== null && String(altCount).trim() !== '') {
+          rawAlarmVal = Number(String(altCount).replace(/,/g, ''));
+        }
+      }
+      const totalAlarm = !isNaN(rawAlarmVal) && rawAlarmVal >= 0 ? rawAlarmVal : 1;
 
       const rawEv = String(r.event || r['EVENT (เหตุการณ์)'] || r['EVENT'] || r['เหตุการณ์'] || r['รายการ'] || r['Alarm'] || r['เหตุเตือนภัย'] || '').trim();
+      const normFromRawEv = rawEv && rawEv !== '-' && rawEv !== 'เหตุการณ์ทั่วไป' && rawEv !== 'ไม่ระบุ' ? normalizeEventName(rawEv) : undefined;
 
-      // Priority 1: Check if the document row/matrix column contains a specific event/topic name
-      if (rawEv && rawEv !== '-' && rawEv !== 'เหตุการณ์ทั่วไป' && rawEv !== 'ไม่ระบุ') {
-        const norm = normalizeEventName(rawEv);
-        if (norm && norm !== 'MDVR ไม่พร้อมใช้งาน' && norm !== 'เหตุการณ์ทั่วไป') {
-          finalEvent = norm;
-        } else {
-          finalEvent = selectedSubTopic || norm || 'เหตุการณ์ทั่วไป';
-        }
-      } else if (r.event && r.event !== '-' && r.event !== 'เหตุการณ์ทั่วไป') {
-        const norm = normalizeEventName(r.event);
-        if (norm) finalEvent = norm;
+      let finalEvent = 'เหตุการณ์ทั่วไป';
+      if (isSpecificSubTopicSelected) {
+        finalEvent = selectedSubTopic;
+      } else if (normFromRawEv && normFromRawEv !== 'เหตุการณ์ทั่วไป') {
+        finalEvent = normFromRawEv;
+      } else if (normFromRawEv) {
+        finalEvent = normFromRawEv;
       } else {
         finalEvent = selectedSubTopic || 'เหตุการณ์ทั่วไป';
       }
 
-      finalType = getAlarmTypeForEvent(finalEvent, systemName) || selectedGroup;
+      const finalType = getAlarmTypeForEvent(finalEvent, systemName) || selectedGroup;
 
       // Format date according to document (e.g. 26/07/2026)
       const formattedDateStr = formatRawDateToDdMmYyyy(rawDate, mInfo.monthNo, year, mInfo.month);
@@ -560,14 +568,16 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
     inferred.forEach((item) => {
       const p = item.plate && item.plate !== '-' ? normalizeVehiclePlate(item.plate) : 'ไม่ระบุทะเบียน';
       const d = item.driverName && item.driverName !== '-' ? item.driverName : 'ไม่ระบุชื่อ พขร.';
-      const rawTargetEv = item.event && item.event !== 'เหตุการณ์ทั่วไป' ? item.event : (selectedSubTopic || 'เหตุการณ์ทั่วไป');
-      const normEv = normalizeEventName(rawTargetEv || 'เหตุการณ์ทั่วไป') || 'เหตุการณ์ทั่วไป';
+      const normEv = isSpecificSubTopicSelected
+        ? selectedSubTopic
+        : (normalizeEventName(item.event || 'เหตุการณ์ทั่วไป') || item.event || 'เหตุการณ์ทั่วไป');
       const mInfo = normalizeMonthNameAndNo(item.month || item.monthNo || item.eventDate);
       const mName = mInfo.month || 'ไม่ระบุเดือน';
       const yVal = normalizeYearValue(item.year || item.eventDate || 2026);
 
+      // Consolidate per vehicle plate + event + month + year for Section 3 truck statistics
       const key = `${p}_${normEv}_${mName}_${yVal}`;
-      const itemAlarmCount = Math.max(1, Number(item.totalAlarm) || 1);
+      const itemAlarmCount = Number.isFinite(Number(item.totalAlarm)) ? Number(item.totalAlarm) : 1;
 
       if (!aggregatedMap.has(key)) {
         aggregatedMap.set(key, {
@@ -582,7 +592,7 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
         });
       } else {
         const existing = aggregatedMap.get(key)!;
-        // Accumulate total alarm count accurately from document row occurrences / values
+        // Accumulate total alarm count accurately from document row occurrences / values per truck plate
         existing.totalAlarm += itemAlarmCount;
 
         // Keep the more specific driver name if existing is default/generic
@@ -593,7 +603,7 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
         if ((existing.contractGroup === '-' || existing.contractGroup === 'General') && item.contractGroup && item.contractGroup !== '-') {
           existing.contractGroup = item.contractGroup;
         }
-        // Keep the more detailed eventDate (e.g. 19/07/2026 instead of 07/2026)
+        // Keep the more detailed eventDate
         if (item.eventDate && item.eventDate.includes('/') && item.eventDate.length > (existing.eventDate || '').length) {
           existing.eventDate = item.eventDate;
         }
@@ -651,25 +661,37 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
         lines.forEach((line, idx) => {
           if (idx === 0 && (line.toLowerCase().includes('plate') || line.includes('ทะเบียน'))) return;
           const cols = line.split(/,|\t|\|/).map((c) => c.trim());
-          if (cols.length >= 2) {
-            // Format options:
-            // 1) Plate, ContractGroup, Event, Count, MonthNo, Year
-            // 2) Plate, Count, MonthNo, Year (Topic mode)
-            if (cols.length >= 4 && (cols[1].includes('COD') || cols[1].includes('AVIA') || cols[1].includes('STO') || cols[1].includes('CLEAN') || cols[1].includes('FUEL'))) {
+          if (cols.length >= 1 && cols[0]) {
+            if (cols.length >= 4 && !isNaN(parseInt(cols[3], 10))) {
+              // Format: Plate, ContractGroup, Event, Count, MonthNo, Year
               rawRows.push({
                 plate: cols[0],
                 contractGroup: cols[1],
                 event: cols[2],
                 totalAlarm: parseInt(cols[3], 10) || 1,
-                monthNo: cols[4] ? parseInt(cols[4], 10) : 1,
-                year: cols[5] ? parseInt(cols[5], 10) : 2026,
+                monthNo: cols[4] ? parseInt(cols[4], 10) : undefined,
+                year: cols[5] ? parseInt(cols[5], 10) : undefined,
+              });
+            } else if (cols.length >= 2 && !isNaN(parseInt(cols[1], 10))) {
+              // Format: Plate, Count, MonthNo, Year
+              rawRows.push({
+                plate: cols[0],
+                totalAlarm: parseInt(cols[1], 10) || 1,
+                monthNo: cols[2] ? parseInt(cols[2], 10) : undefined,
+                year: cols[3] ? parseInt(cols[3], 10) : undefined,
+              });
+            } else if (cols.length >= 3) {
+              // Format: Plate, ContractGroup, Event
+              rawRows.push({
+                plate: cols[0],
+                contractGroup: cols[1],
+                event: cols[2],
+                totalAlarm: 1,
               });
             } else {
               rawRows.push({
                 plate: cols[0],
-                totalAlarm: parseInt(cols[1], 10) || 1,
-                monthNo: cols[2] ? parseInt(cols[2], 10) : 1,
-                year: cols[3] ? parseInt(cols[3], 10) : 2026,
+                totalAlarm: 1,
               });
             }
           }
@@ -708,10 +730,10 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
     previewRecords.forEach((entry, idx) => {
       const normPlate = normalizeVehiclePlate(entry.plate);
       const normEv = normalizeEventName(entry.event) || entry.event;
-      const entryCount = Number(entry.totalAlarm) || 1;
+      const entryCount = Number(entry.totalAlarm) ?? 1;
 
       let matchIdx = -1;
-      if (autoDeduplicate) {
+      if (importStrategy !== 'append' && autoDeduplicate) {
         matchIdx = currentList.findIndex((r) => {
           // If Event ID is present, deduplicate strictly by Event ID
           if (entry.eventId && r.eventId) {
@@ -730,13 +752,16 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
       }
 
       if (matchIdx >= 0) {
-        // Record exists: UPDATE and ACCUMULATE count with new imported values
         const existing = currentList[matchIdx];
+        const newTotalAlarm = importStrategy === 'accumulate'
+          ? (Number(existing.totalAlarm) || 0) + entryCount
+          : entryCount; // 'update' strategy replaces count with new imported count
+
         currentList[matchIdx] = {
           ...existing,
           ...entry,
           id: existing.id, // keep original ID
-          totalAlarm: (Number(existing.totalAlarm) || 0) + entryCount,
+          totalAlarm: newTotalAlarm,
           driverName:
             entry.driverName && entry.driverName !== 'ไม่ระบุชื่อ พขร.' && entry.driverName !== '-'
               ? entry.driverName
@@ -2741,22 +2766,57 @@ export const TruckAlarmStatsView: React.FC<TruckAlarmStatsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-1 flex items-center justify-between border-t border-slate-200">
+                <div className="pt-2 border-t border-slate-200 space-y-2">
                   <div className="flex items-center space-x-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <div>
-                      <p className="text-xs font-bold text-slate-900">ตัดข้อมูลซ้ำอัตโนมัติยึดตาม Event ID</p>
-                      <p className="text-[10px] text-slate-500">
-                        ตัดรายการที่มีเลขที่ "Event ID" ซ้ำกับข้อมูลในระบบหรือในไฟล์เดียวกันทิ้งทันที
-                      </p>
-                    </div>
+                    <CheckCircle2 className="w-4 h-4 text-amber-700 shrink-0" />
+                    <p className="text-xs font-bold text-slate-900">โหมดการจัดการข้อมูลเมื่อมีข้อมูลเดิมในระบบ (Duplicate Record Strategy)</p>
                   </div>
-                  <input
-                    type="checkbox"
-                    checked={autoDeduplicate}
-                    onChange={(e) => setAutoDeduplicate(e.target.checked)}
-                    className="w-5 h-5 text-amber-600 accent-amber-600 rounded cursor-pointer"
-                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <label className={`flex items-start space-x-2 p-2.5 rounded-xl border cursor-pointer transition-all ${importStrategy === 'update' ? 'bg-amber-50/80 border-amber-500/80 ring-1 ring-amber-500/50 shadow-xs' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'}`}>
+                      <input
+                        type="radio"
+                        name="importStrategy"
+                        value="update"
+                        checked={importStrategy === 'update'}
+                        onChange={() => setImportStrategy('update')}
+                        className="mt-0.5 text-amber-600 accent-amber-600"
+                      />
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">อัปเดต/แทนที่ยอดเดิม</p>
+                        <p className="text-[10px] text-slate-500 leading-tight">แทนที่ "จำนวนครั้ง" ของทะเบียนในเดือนนั้นด้วยยอดใหม่จากไฟล์ (แนะนำ)</p>
+                      </div>
+                    </label>
+
+                    <label className={`flex items-start space-x-2 p-2.5 rounded-xl border cursor-pointer transition-all ${importStrategy === 'accumulate' ? 'bg-amber-50/80 border-amber-500/80 ring-1 ring-amber-500/50 shadow-xs' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'}`}>
+                      <input
+                        type="radio"
+                        name="importStrategy"
+                        value="accumulate"
+                        checked={importStrategy === 'accumulate'}
+                        onChange={() => setImportStrategy('accumulate')}
+                        className="mt-0.5 text-amber-600 accent-amber-600"
+                      />
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">บวกสะสมจำนวนเพิ่ม</p>
+                        <p className="text-[10px] text-slate-500 leading-tight">นำยอด "จำนวนครั้ง" จากไฟล์ไปบวกเพิ่มเข้ากับยอดเดิมที่มีในระบบ</p>
+                      </div>
+                    </label>
+
+                    <label className={`flex items-start space-x-2 p-2.5 rounded-xl border cursor-pointer transition-all ${importStrategy === 'append' ? 'bg-amber-50/80 border-amber-500/80 ring-1 ring-amber-500/50 shadow-xs' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'}`}>
+                      <input
+                        type="radio"
+                        name="importStrategy"
+                        value="append"
+                        checked={importStrategy === 'append'}
+                        onChange={() => setImportStrategy('append')}
+                        className="mt-0.5 text-amber-600 accent-amber-600"
+                      />
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">เพิ่มเป็นรายการใหม่</p>
+                        <p className="text-[10px] text-slate-500 leading-tight">เพิ่มข้อมูลทุกแถวในไฟล์เป็นรายการใหม่โดยไม่ตรวจสอบข้อมูลซ้ำ</p>
+                      </div>
+                    </label>
+                  </div>
                 </div>
               </div>
 

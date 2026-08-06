@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   ResponsiveContainer,
+  ComposedChart,
   LineChart,
   Line,
   BarChart,
@@ -38,6 +39,7 @@ import {
   RotateCcw,
   Maximize2,
   Minimize2,
+  Route,
 } from 'lucide-react';
 import {
   AccidentRecord,
@@ -50,7 +52,9 @@ import {
   IvmsAlarmRecord,
   VehicleFleetItem,
   TruckAlarmRecord,
+  TruckShipmentRecord,
 } from '../types';
+import { SHEStorage } from '../utils/storage';
 import { calculateSafeWorkingDaysStats } from '../utils/dateUtils';
 import { getAlarmTypeForEvent } from '../utils/alarmUtils';
 import { RAW_IVMS_DATA, INITIAL_VEHICLE_FLEET, INITIAL_TRUCK_ALARM_RECORDS } from '../data/ivmsData';
@@ -115,6 +119,7 @@ interface DashboardViewProps {
   customIvmsData?: IvmsAlarmRecord[];
   vehicles?: VehicleFleetItem[];
   truckAlarms?: TruckAlarmRecord[];
+  truckShipments?: TruckShipmentRecord[];
   systemName?: string;
   onNavigateToTruckStats?: (group?: string, plate?: string) => void;
 }
@@ -131,6 +136,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   customIvmsData,
   vehicles,
   truckAlarms,
+  truckShipments,
   systemName = 'IVMS',
   onNavigateToTruckStats,
 }) => {
@@ -141,6 +147,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const allTruckAlarms = useMemo(() => {
     return truckAlarms !== undefined ? truckAlarms : [];
   }, [truckAlarms]);
+
+  // Use truckShipments or fall back to storage
+  const effectiveShipments = useMemo(() => {
+    if (truckShipments && truckShipments.length > 0) return truckShipments;
+    return SHEStorage.getTruckShipments();
+  }, [truckShipments]);
 
   // Helper to get 2 latest months counting backwards from current month
   const latestTwoMonths = useMemo(() => {
@@ -595,9 +607,131 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return list;
   }, [monthlyTypeStackedData]);
 
+  // Interactive state for Cumulative Alarms vs Cumulative Trips Chart
+  const [cumChartViewMode, setCumChartViewMode] = useState<'BOTH' | 'CUMULATIVE' | 'MONTHLY'>('BOTH');
+  const [isCumTableOpen, setIsCumTableOpen] = useState<boolean>(false);
+
+  // Cumulative Alarms vs Cumulative Trips (รายเดือน)
+  const monthlyCumulativeComparisonData = useMemo(() => {
+    const MONTH_NAMES_TH = [
+      'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
+      'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'
+    ];
+    let cumAlarms = 0;
+    let cumTrips = 0;
+
+    return MONTHS.map((mEn, idx) => {
+      const mTh = MONTH_NAMES_TH[idx];
+      const mNo = idx + 1;
+
+      // Filter Monthly Alarms from fullYearIvms
+      const monthAlarmVal = fullYearIvms
+        .filter((i) => {
+          if (i.month === mEn) return true;
+          if (typeof i.month === 'number' && i.month === mNo) return true;
+          if (typeof i.month === 'string') {
+            const u = i.month.toUpperCase().trim();
+            return u === mEn || u === mTh || Number(u) === mNo;
+          }
+          return false;
+        })
+        .reduce((sum, i) => sum + (i.totalAlarm || 0), 0);
+
+      // Filter Monthly Trips from effectiveShipments
+      const monthTripVal = effectiveShipments
+        .filter((s) => {
+          const matchYear = filterYear === 0 || s.year === filterYear;
+          const matchContract = filterContractGroup === 'ALL' || s.contractGroup === filterContractGroup;
+          let matchMonth = false;
+          if (s.monthNo) {
+            matchMonth = s.monthNo === mNo;
+          } else if (s.month) {
+            const u = s.month.toUpperCase().trim();
+            matchMonth = u === mEn || u === mTh || Number(u) === mNo;
+          } else if (s.date) {
+            const d = new Date(s.date);
+            if (!isNaN(d.getTime())) {
+              matchMonth = d.getMonth() + 1 === mNo;
+            }
+          }
+          return matchYear && matchContract && matchMonth;
+        })
+        .reduce((sum, s) => {
+          const cnt = Number(s.tripCount);
+          return sum + (isNaN(cnt) || cnt <= 0 ? 1 : cnt);
+        }, 0);
+
+      cumAlarms += monthAlarmVal;
+      cumTrips += monthTripVal;
+
+      const alarmRatePer100 = monthTripVal > 0 ? Number(((monthAlarmVal / monthTripVal) * 100).toFixed(2)) : 0;
+      const cumAlarmRatePer100 = cumTrips > 0 ? Number(((cumAlarms / cumTrips) * 100).toFixed(2)) : 0;
+
+      return {
+        month: mEn,
+        monthTh: mTh,
+        monthNo: mNo,
+        monthlyAlarms: monthAlarmVal,
+        monthlyTrips: monthTripVal,
+        cumulativeAlarms: monthAlarmVal > 0 || monthTripVal > 0 ? cumAlarms : 0,
+        cumulativeTrips: monthTripVal > 0 ? cumTrips : 0,
+        alarmRate: alarmRatePer100,
+        cumAlarmRate: monthTripVal > 0 ? cumAlarmRatePer100 : 0,
+      };
+    });
+  }, [fullYearIvms, effectiveShipments, filterYear, filterContractGroup]);
+
+  // Overall cumulative totals for KPI summary
+  const lastCumulative = useMemo(() => {
+    if (monthlyCumulativeComparisonData.length === 0) {
+      return { totalTrips: 0, totalAlarms: 0, overallRate: 0 };
+    }
+    const totalTrips = monthlyCumulativeComparisonData.reduce((sum, d) => sum + d.monthlyTrips, 0);
+    const totalAlarms = monthlyCumulativeComparisonData.reduce((sum, d) => sum + d.monthlyAlarms, 0);
+    const overallRate = totalTrips > 0 ? Number(((totalAlarms / totalTrips) * 100).toFixed(2)) : 0;
+
+    return {
+      totalTrips,
+      totalAlarms,
+      overallRate,
+    };
+  }, [monthlyCumulativeComparisonData]);
+
+  // Unified Y-Axis Max Domain so Alarms and Trips share the exact same scale
+  // Ensures line graph sits below bar graph whenever alarm count < trip count
+  const chartMaxYDomain = useMemo(() => {
+    let maxVal = 0;
+    monthlyCumulativeComparisonData.forEach((d) => {
+      if (d.monthlyTrips > maxVal) maxVal = d.monthlyTrips;
+      if (d.monthlyAlarms > maxVal) maxVal = d.monthlyAlarms;
+    });
+    if (maxVal <= 0) return 100;
+    const padded = maxVal * 1.15;
+    const magnitude = Math.pow(10, Math.floor(Math.log10(padded)));
+    const normalized = padded / magnitude;
+    const roundedNorm = Math.ceil(normalized * 2) / 2;
+    return Math.max(10, Math.ceil(roundedNorm * magnitude));
+  }, [monthlyCumulativeComparisonData]);
+
   // Unique Events for Filter Dropdown dynamically filtered by selected Alarm Type, Contract Group, and Year
   const uniqueEvents = useMemo(() => {
     const set = new Set<string>();
+
+    // Standard checking alarm events (including MDVR ไม่พร้อมใช้งาน) when Checking alarm or ALL is selected
+    if (filterAlarmType === 'Checking alarm' || filterAlarmType === 'ALL') {
+      set.add('MDVR ไม่พร้อมใช้งาน');
+      set.add('กล้องไม่พร้อมใช้งาน');
+      set.add('HDD ไม่พร้อมใช้งาน');
+      set.add('SD ไม่พร้อมใช้งาน');
+      set.add('GPS ถูกถอด/หลุดหลวม');
+      set.add('การเชื่อมต่อซิมการ์ดของ GPS ผิดปกติ');
+      set.add('มีการรบกวนสัญญาณ GPS');
+      set.add('ระบบไฟ GPS ผิดปกติ');
+      set.add('สัญญาณ 3G ขาดหายต่อเนื่อง');
+      set.add('สัญญาณ GPS ขาดหายต่อเนื่อง');
+      set.add('อุปกรณ์ GPS ลัดวงจร');
+    }
+
     allIvmsData.forEach((i) => {
       const matchYear = filterYear === 0 || i.year === filterYear;
       const matchContract = filterContractGroup === 'ALL' || i.contractGroup === filterContractGroup;
@@ -778,7 +912,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             สถิติการเกิด Alarm ระบบ {systemName} (COD-CLEAN/FUEL-SOUTH + STO-COD/AVIA-SOUTH)
           </h1>
           <p className="text-xs text-slate-300 font-medium mt-1.5">
-            แดชบอร์ดสรุปผลการแจ้งเตือนพฤติกรรมการขับขี่ และระบบติดตาม GPS ประจำปี {filterYear}
+            แดชบอร์ดสรุปผลการแจ้งเตือนพฤติกรรมการขับขี่ และระบบติดตาม GPS
           </p>
         </div>
 
@@ -1058,7 +1192,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div>
                 <h2 className="text-base font-bold text-slate-900 flex items-center">
                   <BarChart2 className="w-5 h-5 text-amber-600 mr-2" />
-                  ภาพรวมสถิติการเกิด Alarm ระบบ {systemName || 'IVMS'} ประจำปี {filterYear}
+                  ภาพรวมสถิติการเกิด Alarm ระบบ {systemName || 'IVMS'}
                 </h2>
                 <p className="text-xs text-slate-600 font-medium">
                   กราฟแท่งแสดงจำนวนการเกิด Alarm สะสมรายเดือน แยกตามประเภท {typeKey1}, {typeKey2}{systemName === 'FATIGUE' ? ', FATIGUE ไม่พร้อมใช้งาน' : ''} และ {typeKey3}
@@ -1223,6 +1357,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span className="w-3 h-3 rounded-sm bg-sky-500"></span>
                 <span className="text-slate-800">เดือน {eventDetailMonth2}</span>
               </div>
+              <div className="flex items-center space-x-1.5 bg-red-50 border border-red-200 px-2.5 py-0.5 rounded-full">
+                <span className="w-3.5 h-3.5 rounded-full bg-red-600 text-white text-[9px] font-black flex items-center justify-center leading-none">▲</span>
+                <span className="text-red-700 font-bold text-xs">เฉพาะค่าที่เพิ่มสูงขึ้น</span>
+              </div>
             </div>
 
             {/* Chart Area */}
@@ -1232,7 +1370,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart
                       data={eventBreakdownChartData}
-                      margin={{ top: 25, right: 15, left: 0, bottom: 120 }}
+                      margin={{ top: 32, right: 15, left: 0, bottom: 120 }}
                       barCategoryGap="15%"
                       barGap={2}
                     >
@@ -1248,10 +1386,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <YAxis stroke="#475569" fontSize={11} fontWeight={600} allowDecimals={false} />
                       <Tooltip
                         contentStyle={{ backgroundColor: '#ffffff', borderColor: '#cbd5e1', borderRadius: '8px', color: '#0f172a', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }}
-                        formatter={(value: any, name: any) => [
-                          value,
-                          name === `เดือน ${eventDetailMonth1}` ? `เดือน ${eventDetailMonth1}` : `เดือน ${eventDetailMonth2}`
-                        ]}
+                        formatter={(value: any, name: any, item: any) => {
+                          const m1 = item?.payload?.m1Val ?? 0;
+                          const m2 = item?.payload?.m2Val ?? 0;
+                          const isM2 = name === `เดือน ${eventDetailMonth2}`;
+                          if (isM2 && m2 > m1) {
+                            const diff = m2 - m1;
+                            return [`${value} ครั้ง (🔺 เพิ่มขึ้น +${diff} ครั้ง)`, name];
+                          }
+                          return [`${value} ครั้ง`, name];
+                        }}
                       />
                       <Bar dataKey="m1Val" name={`เดือน ${eventDetailMonth1}`} fill="#2563eb" radius={[3, 3, 0, 0]}>
                         <LabelList
@@ -1265,8 +1409,56 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <LabelList
                           dataKey="m2Val"
                           position="top"
-                          formatter={(val: number) => (val > 0 ? val : '')}
-                          style={{ fill: '#0369a1', fontSize: 10, fontWeight: 'bold' }}
+                          content={(props: any) => {
+                            const { x, y, width, value, index, payload } = props;
+                            if (value === undefined || value === null || value <= 0) return null;
+
+                            const item = payload || (eventBreakdownChartData && eventBreakdownChartData[index]);
+                            const m1 = item?.m1Val ?? 0;
+                            const m2 = item?.m2Val ?? value ?? 0;
+                            const isIncrease = m2 > m1;
+
+                            const cx = x + width / 2;
+
+                            return (
+                              <g>
+                                {isIncrease && (
+                                  <g transform={`translate(${cx}, ${y - 15})`}>
+                                    <rect
+                                      x={-11}
+                                      y={-10}
+                                      width={22}
+                                      height={12}
+                                      rx={3}
+                                      fill="#dc2626"
+                                      stroke="#ffffff"
+                                      strokeWidth={1}
+                                    />
+                                    <text
+                                      x={0}
+                                      y={-1}
+                                      fill="#ffffff"
+                                      textAnchor="middle"
+                                      fontSize={9}
+                                      fontWeight="900"
+                                    >
+                                      ▲
+                                    </text>
+                                  </g>
+                                )}
+                                <text
+                                  x={cx}
+                                  y={isIncrease ? y - 2 : y - 3}
+                                  fill={isIncrease ? '#dc2626' : '#0369a1'}
+                                  textAnchor="middle"
+                                  fontSize={10}
+                                  fontWeight={isIncrease ? '900' : 'bold'}
+                                >
+                                  {value}
+                                </text>
+                              </g>
+                            );
+                          }}
                         />
                       </Bar>
                     </BarChart>
@@ -1429,20 +1621,52 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <LabelList
                         dataKey={month2Key}
                         position="top"
-                        fill="#0369a1"
-                        fontSize={10}
-                        fontWeight="bold"
-                        formatter={(v: number) => (v > 0 ? v.toLocaleString() : '')}
+                        content={(props: any) => {
+                          const { x, y, width, value, payload } = props;
+                          if (value === undefined || value === null || value <= 0) return null;
+                          const v1 = payload?.[month1Key] ?? 0;
+                          const isInc = value > v1;
+                          const cx = x + width / 2;
+                          return (
+                            <g>
+                              {isInc && (
+                                <g transform={`translate(${cx}, ${y - 14})`}>
+                                  <rect x={-10} y={-9} width={20} height={11} rx={3} fill="#dc2626" stroke="#ffffff" strokeWidth={1} />
+                                  <text x={0} y={-1} fill="#ffffff" textAnchor="middle" fontSize={8} fontWeight="900">▲</text>
+                                </g>
+                              )}
+                              <text x={cx} y={isInc ? y - 2 : y - 3} fill={isInc ? '#dc2626' : '#0369a1'} textAnchor="middle" fontSize={10} fontWeight={isInc ? '900' : 'bold'}>
+                                {value.toLocaleString()}
+                              </text>
+                            </g>
+                          );
+                        }}
                       />
                     </Bar>
                     <Bar dataKey={month3Key} name={month3Key} fill="#00c7db" radius={[3, 3, 0, 0]}>
                       <LabelList
                         dataKey={month3Key}
                         position="top"
-                        fill="#0e7490"
-                        fontSize={10}
-                        fontWeight="bold"
-                        formatter={(v: number) => (v > 0 ? v.toLocaleString() : '')}
+                        content={(props: any) => {
+                          const { x, y, width, value, payload } = props;
+                          if (value === undefined || value === null || value <= 0) return null;
+                          const v2 = payload?.[month2Key] ?? 0;
+                          const isInc = value > v2;
+                          const cx = x + width / 2;
+                          return (
+                            <g>
+                              {isInc && (
+                                <g transform={`translate(${cx}, ${y - 14})`}>
+                                  <rect x={-10} y={-9} width={20} height={11} rx={3} fill="#dc2626" stroke="#ffffff" strokeWidth={1} />
+                                  <text x={0} y={-1} fill="#ffffff" textAnchor="middle" fontSize={8} fontWeight="900">▲</text>
+                                </g>
+                              )}
+                              <text x={cx} y={isInc ? y - 2 : y - 3} fill={isInc ? '#dc2626' : '#0e7490'} textAnchor="middle" fontSize={10} fontWeight={isInc ? '900' : 'bold'}>
+                                {value.toLocaleString()}
+                              </text>
+                            </g>
+                          );
+                        }}
                       />
                     </Bar>
                   </BarChart>
@@ -1645,6 +1869,241 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
+            </div>
+          </div>
+
+          {/* ======================================================== */}
+          {/* CHART 5: MONTHLY ALARMS VS TRIPS COMPARISON              */}
+          {/* ======================================================== */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <BarChart2 className="w-5 h-5 text-indigo-600" />
+                  <span>กราฟเปรียบเทียบจำนวนอลาร์ม กับจำนวนเที่ยววิ่ง รายเดือน</span>
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-indigo-100 text-indigo-900 border border-indigo-200">
+                    ระบบ {systemName}
+                  </span>
+                </h2>
+                <p className="text-xs text-slate-600 font-medium mt-0.5">
+                  เปรียบเทียบจำนวนการเกิด Alarm แต่ละเดือน กับจำนวนเที่ยววิ่งขนส่ง (Trips) แต่ละเดือน ({filterContractGroup === 'ALL' ? 'ทุกกลุ่มสัญญา' : filterContractGroup})
+                </p>
+              </div>
+            </div>
+
+            {/* KPI Summary Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-200 rounded-xl p-3.5 flex items-center justify-between">
+                <div>
+                  <p className="text-[11px] font-bold text-blue-800">จำนวนเที่ยววิ่งรวม (Total Trips)</p>
+                  <p className="text-2xl font-black text-blue-950 font-mono mt-0.5">
+                    {lastCumulative.totalTrips.toLocaleString()} <span className="text-xs font-bold text-blue-800">เที่ยว</span>
+                  </p>
+                </div>
+                <div className="w-10 h-10 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <Route className="w-5 h-5" />
+                </div>
+              </div>
+
+              <div className="bg-gradient-to-br from-amber-50 to-rose-50 border border-rose-200 rounded-xl p-3.5 flex items-center justify-between">
+                <div>
+                  <p className="text-[11px] font-bold text-rose-900">จำนวนอลาร์มรวม (Total Alarms)</p>
+                  <p className="text-2xl font-black text-rose-950 font-mono mt-0.5">
+                    {lastCumulative.totalAlarms.toLocaleString()} <span className="text-xs font-bold text-rose-800">ครั้ง ({systemName})</span>
+                  </p>
+                </div>
+                <div className="w-10 h-10 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+              </div>
+
+              <div className="bg-gradient-to-br from-purple-50 to-emerald-50 border border-purple-200 rounded-xl p-3.5 flex items-center justify-between">
+                <div>
+                  <p className="text-[11px] font-bold text-purple-900">อัตราส่วน อลาร์ม/100 เที่ยววิ่ง</p>
+                  <p className="text-2xl font-black text-purple-950 font-mono mt-0.5">
+                    {lastCumulative.overallRate} <span className="text-xs font-bold text-purple-800">ครั้ง / 100 เที่ยว</span>
+                  </p>
+                </div>
+                <div className="w-10 h-10 rounded-lg bg-purple-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                  <TrendingUp className="w-5 h-5" />
+                </div>
+              </div>
+            </div>
+
+            {/* Composed Chart */}
+            <div className="h-80 w-full pt-2">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart data={monthlyCumulativeComparisonData} margin={{ top: 25, right: 25, left: 10, bottom: 20 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis dataKey="month" stroke="#334155" fontSize={12} fontWeight={700} />
+                  <YAxis
+                    yAxisId="alarms"
+                    orientation="left"
+                    stroke="#dc2626"
+                    fontSize={11}
+                    fontWeight={700}
+                    domain={[0, chartMaxYDomain]}
+                    allowDecimals={false}
+                    label={{ value: `อลาร์ม (${systemName})`, angle: -90, position: 'insideLeft', style: { fill: '#dc2626', fontSize: '11px', fontWeight: '800' } }}
+                  />
+                  <YAxis
+                    yAxisId="trips"
+                    orientation="right"
+                    stroke="#2563eb"
+                    fontSize={11}
+                    fontWeight={700}
+                    domain={[0, chartMaxYDomain]}
+                    allowDecimals={false}
+                    label={{ value: 'เที่ยววิ่ง (เที่ยว)', angle: 90, position: 'insideRight', style: { fill: '#2563eb', fontSize: '11px', fontWeight: '800' } }}
+                  />
+                  <Tooltip
+                    content={({ active, payload, label }) => {
+                      if (!active || !payload || !payload.length) return null;
+                      const item = payload[0].payload;
+                      return (
+                        <div className="bg-white border border-slate-300 rounded-xl p-3 shadow-xl text-xs font-medium space-y-2 min-w-[220px]">
+                          <p className="font-extrabold text-slate-900 border-b border-slate-100 pb-1 flex justify-between items-center">
+                            <span>เดือน {item.monthTh} ({label})</span>
+                            <span className="text-[10px] text-slate-500 font-bold">ข้อมูลประจำเดือน</span>
+                          </p>
+                          <div className="space-y-1.5">
+                            <div className="flex justify-between items-center text-blue-700">
+                              <span className="font-bold flex items-center"><span className="w-2.5 h-2.5 rounded-sm bg-blue-500 mr-1.5"></span> เที่ยววิ่งประจำเดือน:</span>
+                              <span className="font-mono font-black">{item.monthlyTrips.toLocaleString()} เที่ยว</span>
+                            </div>
+                            <div className="flex justify-between items-center text-rose-700">
+                              <span className="font-bold flex items-center"><span className="w-2.5 h-2.5 rounded-sm bg-rose-600 mr-1.5"></span> อลาร์มประจำเดือน ({systemName}):</span>
+                              <span className="font-mono font-black">{item.monthlyAlarms.toLocaleString()} ครั้ง</span>
+                            </div>
+                            <div className="flex justify-between items-center text-purple-800 font-extrabold border-t border-slate-100 pt-1.5">
+                              <span>อัตราส่วนประจำเดือน:</span>
+                              <span className="font-mono">{item.alarmRate} ครั้ง / 100 เที่ยว</span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
+
+                  <Bar
+                    yAxisId="trips"
+                    dataKey="monthlyTrips"
+                    name="เที่ยววิ่งประจำเดือน (Monthly Trips)"
+                    fill="#60a5fa"
+                    radius={[4, 4, 0, 0]}
+                    opacity={0.75}
+                  >
+                    <LabelList
+                      dataKey="monthlyTrips"
+                      content={(props: any) => {
+                        const { x, y, width, height, value } = props;
+                        if (value === undefined || value === null || Number(value) <= 0) return null;
+                        const isTallEnough = height && height > 22;
+                        const labelY = isTallEnough ? y + 14 : y - 10;
+                        const textColor = isTallEnough ? "#0f2771" : "#1e40af";
+                        return (
+                          <text
+                            x={x + width / 2}
+                            y={labelY}
+                            fill={textColor}
+                            fontSize={10}
+                            fontWeight={800}
+                            textAnchor="middle"
+                            stroke="#ffffff"
+                            strokeWidth={3}
+                            paintOrder="stroke fill"
+                          >
+                            {Number(value).toLocaleString()}
+                          </text>
+                        );
+                      }}
+                    />
+                  </Bar>
+
+                  <Line
+                    yAxisId="alarms"
+                    type="monotone"
+                    dataKey="monthlyAlarms"
+                    name={`อลาร์มประจำเดือน (${systemName})`}
+                    stroke="#dc2626"
+                    strokeWidth={3}
+                    dot={{ r: 5, fill: '#dc2626', strokeWidth: 2, stroke: '#ffffff' }}
+                    activeDot={{ r: 7 }}
+                  >
+                    <LabelList
+                      dataKey="monthlyAlarms"
+                      content={(props: any) => {
+                        const { x, y, value, index } = props;
+                        if (value === undefined || value === null || Number(value) <= 0) return null;
+                        const valStr = Number(value).toLocaleString();
+                        
+                        let labelY = y - 12;
+                        const item = monthlyCumulativeComparisonData[index];
+                        if (item && item.monthlyTrips > 0) {
+                          const diffRatio = Math.abs(item.monthlyTrips - item.monthlyAlarms) / chartMaxYDomain;
+                          if (diffRatio < 0.08) {
+                            labelY = item.monthlyAlarms <= item.monthlyTrips ? y + 16 : y - 16;
+                          }
+                        }
+
+                        return (
+                          <g>
+                            <text
+                              x={x}
+                              y={labelY}
+                              fill="#b91c1c"
+                              fontSize={10}
+                              fontWeight={800}
+                              textAnchor="middle"
+                              stroke="#ffffff"
+                              strokeWidth={4}
+                              paintOrder="stroke fill"
+                            >
+                              {valStr}
+                            </text>
+                          </g>
+                        );
+                      }}
+                    />
+                  </Line>
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+
+            {/* Toggleable Data Table */}
+            <div className="pt-2 border-t border-slate-100">
+              <button
+                onClick={() => setIsCumTableOpen(!isCumTableOpen)}
+                className="text-xs font-bold text-indigo-700 hover:text-indigo-900 flex items-center gap-1 transition-colors"
+              >
+                <span>{isCumTableOpen ? '▲ ซ่อนตารางรายละเอียดสรุปรายเดือน' : '▼ แสดงตารางรายละเอียดสรุปรายเดือน (Monthly Summary Table)'}</span>
+              </button>
+
+              {isCumTableOpen && (
+                <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="w-full text-xs text-left text-slate-800 font-medium">
+                    <thead className="bg-slate-100 text-slate-900 font-bold border-b border-slate-200">
+                      <tr>
+                        <th className="py-2.5 px-3">เดือน</th>
+                        <th className="py-2.5 px-3 text-right text-blue-800 font-extrabold">เที่ยววิ่งประจำเดือน</th>
+                        <th className="py-2.5 px-3 text-right text-rose-700 font-extrabold">อลาร์มประจำเดือน ({systemName})</th>
+                        <th className="py-2.5 px-3 text-right text-purple-900 font-extrabold">อัตราส่วน (อลาร์ม/100 เที่ยว)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 font-mono">
+                      {monthlyCumulativeComparisonData.map((row) => (
+                        <tr key={row.month} className="hover:bg-slate-50 transition-colors">
+                          <td className="py-2 px-3 font-sans font-bold text-slate-900">{row.monthTh} ({row.month})</td>
+                          <td className="py-2 px-3 text-right font-bold text-blue-700">{row.monthlyTrips.toLocaleString()}</td>
+                          <td className="py-2 px-3 text-right font-bold text-rose-700">{row.monthlyAlarms.toLocaleString()}</td>
+                          <td className="py-2 px-3 text-right font-bold text-purple-800">{row.alarmRate}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -2269,8 +2728,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         const aviaSouthCount = fleetList.filter(
           (v) => v.contractGroup === 'STO/COD-AVIA-SOUTH'
         ).length;
-        const totalFleetMileage = fleetList.reduce((sum, v) => sum + (v.totalMileageKm || 0), 0);
-        const avgMileage = totalFleetCount > 0 ? Math.round(totalFleetMileage / totalFleetCount) : 0;
+        // If systemName is FATIGUE, pull distance mileage from IVMS MANAGEMENT dashboard fleet
+        const ivmsFleetList = systemName === 'FATIGUE' ? (SHEStorage.getVehicleFleet() || []) : fleetList;
+        const totalFleetMileage = ivmsFleetList.reduce((sum, v) => sum + (v.totalMileageKm || 0), 0);
+        const mileageFleetCount = ivmsFleetList.length > 0 ? ivmsFleetList.length : totalFleetCount;
+        const avgMileage = mileageFleetCount > 0 ? Math.round(totalFleetMileage / mileageFleetCount) : 0;
         const readyCount = fleetList.filter((v) => v.status === 'พร้อมใช้งาน').length;
         const repairCount = fleetList.filter((v) => v.status === 'เข้าศูนย์ซ่อม').length;
         const watchCount = fleetList.filter((v) => v.status === 'เฝ้าระวัง').length;

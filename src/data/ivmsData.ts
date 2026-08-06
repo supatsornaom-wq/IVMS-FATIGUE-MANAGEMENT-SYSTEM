@@ -268,6 +268,7 @@ export const RAW_IVMS_DATA: IvmsAlarmRecord[] = [
   { id: 'IVMS-2026-006', no: 846, monthNo: 1, month: 'JAN', year: 2026, contractGroup: 'STO/COD-AVIA-SOUTH', alarmType: 'Abnormal alarm', event: 'จอดนอกจุดที่กำหนด', totalAlarm: 270 },
   { id: 'IVMS-2026-007', no: 847, monthNo: 1, month: 'JAN', year: 2026, contractGroup: 'STO/COD-AVIA-SOUTH', alarmType: 'Abnormal alarm', event: 'ไม่ได้รูดบัตร', totalAlarm: 230 },
   { id: 'IVMS-2026-008', no: 848, monthNo: 1, month: 'JAN', year: 2026, contractGroup: 'STO/COD-AVIA-SOUTH', alarmType: 'Checking alarm', event: 'มีการรบกวนสัญญาณ GPS', totalAlarm: 240 },
+  { id: 'IVMS-2026-008B', no: 8482, monthNo: 1, month: 'JAN', year: 2026, contractGroup: 'STO/COD-AVIA-SOUTH', alarmType: 'Checking alarm', event: 'MDVR ไม่พร้อมใช้งาน', totalAlarm: 185 },
   { id: 'IVMS-2026-009', no: 849, monthNo: 1, month: 'JAN', year: 2026, contractGroup: 'STO/COD-AVIA-SOUTH', alarmType: 'Safety alarm', event: 'ความเร็วเกินกำหนดสิบล้อ', totalAlarm: 155 },
 
   // FEB 2026 (Clean Fuel: 1,601 | Avia South: 824 | Month Total: 2,425)
