@@ -16,6 +16,7 @@ interface HeaderProps {
   selectedMonth: string;
   setSelectedMonth: (month: string) => void;
   onOpenExportModal: () => void;
+  onOpenGoogleSheetsModal?: () => void;
   totalLTI?: number;
   totalNLTI?: number;
   accidents?: AccidentRecord[];
@@ -25,60 +26,12 @@ export const Header: React.FC<HeaderProps> = ({
   selectedMonth,
   setSelectedMonth,
   onOpenExportModal,
+  onOpenGoogleSheetsModal,
   totalLTI = 0,
   totalNLTI = 0,
   accidents = [],
 }) => {
   const safeDaysStats = calculateSafeWorkingDaysStats(accidents);
-
-  const monthsOptions = [
-    { value: 'ALL', label: '📊 สรุปภาพรวมทุกปี (2024 - 2026)' },
-    { value: '2026', label: '📅 สรุปภาพรวมปี 2569 (2026)' },
-    { value: '2025', label: '📅 สรุปภาพรวมปี 2568 (2025)' },
-    { value: '2024', label: '📅 สรุปภาพรวมปี 2567 (2024)' },
-    
-    // 2026 Months
-    { value: '2026-01', label: 'มกราคม 2026' },
-    { value: '2026-02', label: 'กุมภาพันธ์ 2026' },
-    { value: '2026-03', label: 'มีนาคม 2026' },
-    { value: '2026-04', label: 'เมษายน 2026' },
-    { value: '2026-05', label: 'พฤษภาคม 2026' },
-    { value: '2026-06', label: 'มิถุนายน 2026' },
-    { value: '2026-07', label: 'กรกฎาคม 2026' },
-    { value: '2026-08', label: 'สิงหาคม 2026' },
-    { value: '2026-09', label: 'กันยายน 2026' },
-    { value: '2026-10', label: 'ตุลาคม 2026' },
-    { value: '2026-11', label: 'พฤศจิกายน 2026' },
-    { value: '2026-12', label: 'ธันวาคม 2026' },
-
-    // 2025 Months
-    { value: '2025-01', label: 'มกราคม 2025' },
-    { value: '2025-02', label: 'กุมภาพันธ์ 2025' },
-    { value: '2025-03', label: 'มีนาคม 2025' },
-    { value: '2025-04', label: 'เมษายน 2025' },
-    { value: '2025-05', label: 'พฤษภาคม 2025' },
-    { value: '2025-06', label: 'มิถุนายน 2025' },
-    { value: '2025-07', label: 'กรกฎาคม 2025' },
-    { value: '2025-08', label: 'สิงหาคม 2025' },
-    { value: '2025-09', label: 'กันยายน 2025' },
-    { value: '2025-10', label: 'ตุลาคม 2025' },
-    { value: '2025-11', label: 'พฤศจิกายน 2025' },
-    { value: '2025-12', label: 'ธันวาคม 2025' },
-
-    // 2024 Months
-    { value: '2024-01', label: 'มกราคม 2024' },
-    { value: '2024-02', label: 'กุมภาพันธ์ 2024' },
-    { value: '2024-03', label: 'มีนาคม 2024' },
-    { value: '2024-04', label: 'เมษายน 2024' },
-    { value: '2024-05', label: 'พฤษภาคม 2024' },
-    { value: '2024-06', label: 'มิถุนายน 2024' },
-    { value: '2024-07', label: 'กรกฎาคม 2024' },
-    { value: '2024-08', label: 'สิงหาคม 2024' },
-    { value: '2024-09', label: 'กันยายน 2024' },
-    { value: '2024-10', label: 'ตุลาคม 2024' },
-    { value: '2024-11', label: 'พฤศจิกายน 2024' },
-    { value: '2024-12', label: 'ธันวาคม 2024' },
-  ];
 
   return (
     <header className="bg-white text-slate-900 border-b border-slate-200 sticky top-0 z-30 shadow-sm">
@@ -103,6 +56,28 @@ export const Header: React.FC<HeaderProps> = ({
                 ติดตามพฤติกรรมการขับขี่ ความเร็ว ความเหนื่อยล้า และสถิติการแจ้งเตือน IVMS รถขนส่ง
               </p>
             </div>
+          </div>
+
+          {/* Action Buttons */}
+          <div className="flex items-center gap-2 flex-wrap">
+            {onOpenGoogleSheetsModal && (
+              <button
+                onClick={onOpenGoogleSheetsModal}
+                className="inline-flex items-center gap-2 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-xl font-semibold text-xs transition-all shadow-sm"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                <span>Google Sheets Sync</span>
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              </button>
+            )}
+
+            <button
+              onClick={onOpenExportModal}
+              className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-xl font-semibold text-xs transition-all shadow-sm"
+            >
+              <Download className="w-4 h-4 text-slate-600" />
+              <span>ส่งออกข้อมูล (Export)</span>
+            </button>
           </div>
 
         </div>

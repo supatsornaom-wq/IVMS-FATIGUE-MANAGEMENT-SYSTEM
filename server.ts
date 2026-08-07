@@ -30,6 +30,61 @@ async function startServer() {
     res.json({ status: "ok" });
   });
 
+  // Google Sheets API: Create New Spreadsheet
+  app.post("/api/sheets/create", async (req, res) => {
+    try {
+      const { createGoogleSpreadsheet } = await import("./server/googleSheets");
+      const { title } = req.body;
+      const result = await createGoogleSpreadsheet(title);
+      return res.json({ success: true, ...result });
+    } catch (err: any) {
+      console.error("Create Google Spreadsheet Error:", err);
+      return res.status(500).json({
+        error: err.message || "Failed to create Google Spreadsheet",
+      });
+    }
+  });
+
+  // Google Sheets API: Sync / Write All Application Data
+  app.post("/api/sheets/sync", async (req, res) => {
+    try {
+      const { writeAllDataToGoogleSheets } = await import("./server/googleSheets");
+      const { spreadsheetId, data } = req.body;
+      if (!spreadsheetId) {
+        return res.status(400).json({ error: "Missing spreadsheetId" });
+      }
+      const result = await writeAllDataToGoogleSheets(spreadsheetId, data || {});
+      return res.json({ success: true, ...result });
+    } catch (err: any) {
+      console.error("Sync Google Sheets Error:", err);
+      return res.status(500).json({
+        error: err.message || "Failed to sync data to Google Sheets",
+      });
+    }
+  });
+
+  // Google Sheets API: Read All Application Data
+  app.get("/api/sheets/read", async (req, res) => {
+    try {
+      const { readAllDataFromGoogleSheets } = await import("./server/googleSheets");
+      const spreadsheetId = req.query.spreadsheetId as string;
+      if (!spreadsheetId) {
+        return res.status(400).json({ error: "Missing spreadsheetId" });
+      }
+      const data = await readAllDataFromGoogleSheets(spreadsheetId);
+      return res.json({
+        success: true,
+        data,
+        spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+      });
+    } catch (err: any) {
+      console.error("Read Google Sheets Error:", err);
+      return res.status(500).json({
+        error: err.message || "Failed to read data from Google Sheets",
+      });
+    }
+  });
+
   // API Parse Document (PDF / Excel / CSV / Word / Text / Images) via Gemini AI for maximum accuracy
   app.post("/api/parse-document", async (req, res) => {
     try {

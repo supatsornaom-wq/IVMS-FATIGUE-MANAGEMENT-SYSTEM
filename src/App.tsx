@@ -18,6 +18,8 @@ import { SafetyTrainingView } from './components/SafetyTrainingView';
 import { SafetyNewsView } from './components/SafetyNewsView';
 import { SafetyPlanView } from './components/SafetyPlanView';
 import { ExportDataModal } from './components/ExportDataModal';
+import { GoogleSheetsSyncModal } from './components/GoogleSheetsSyncModal';
+import { GoogleSheetsService } from './utils/googleSheetsService';
 import { SHEStorage } from './utils/storage';
 import { normalizePlateValue, normalizeContractGroup, formatThaiDateTime } from './utils/alarmUtils';
 import {
@@ -42,6 +44,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabType>('dashboard');
   const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
+  const [isGoogleSheetsModalOpen, setIsGoogleSheetsModalOpen] = useState<boolean>(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
 
   // State
@@ -118,6 +121,9 @@ export default function App() {
       else if (key === 'SAFETY_PLANS') setSafetyPlans(value);
       else if (key === 'TRUCK_ALARMS_LAST_UPDATED') setTruckAlarmsLastUpdated(value);
       else if (key === 'FATIGUE_TRUCK_ALARMS_LAST_UPDATED') setFatigueTruckAlarmsLastUpdated(value);
+
+      // Trigger auto-sync to Google Sheets if configured
+      GoogleSheetsService.triggerAutoSync();
     };
 
     window.addEventListener('she_storage_updated', handleStorageUpdate);
@@ -467,6 +473,7 @@ export default function App() {
           selectedMonth={selectedMonth}
           setSelectedMonth={setSelectedMonth}
           onOpenExportModal={() => setIsExportModalOpen(true)}
+          onOpenGoogleSheetsModal={() => setIsGoogleSheetsModalOpen(true)}
           totalLTI={totalLTI}
           totalNLTI={totalNLTI}
           accidents={accidents}
@@ -586,6 +593,11 @@ export default function App() {
         <ExportDataModal
           isOpen={isExportModalOpen}
           onClose={() => setIsExportModalOpen(false)}
+        />
+
+        <GoogleSheetsSyncModal
+          isOpen={isGoogleSheetsModalOpen}
+          onClose={() => setIsGoogleSheetsModalOpen(false)}
         />
 
         {/* Footer */}
