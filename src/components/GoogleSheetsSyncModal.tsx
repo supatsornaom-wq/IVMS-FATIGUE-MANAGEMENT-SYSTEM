@@ -85,7 +85,46 @@ export const GoogleSheetsSyncModal: React.FC<GoogleSheetsSyncModalProps> = ({
 }
 
 function doGet(e) {
-  return ContentService.createTextOutput(JSON.stringify({ status: "success", message: "SHE Apps Script Active" })).setMimeType(ContentService.MimeType.JSON);
+  try {
+    var action = e && e.parameter ? e.parameter.action : "";
+    if (action === "read") {
+      var ss = SpreadsheetApp.getActiveSpreadsheet();
+      var sheetNames = {
+        ivmsAlarms: "IVMS Alarms",
+        fatigueAlarms: "Fatigue Alarms",
+        truckAlarms: "Truck Alarms",
+        fatigueTruckAlarms: "Fatigue Truck Alarms",
+        vehicleFleet: "Vehicle Fleet",
+        fatigueVehicleFleet: "Fatigue Vehicle Fleet",
+        accidents: "Accidents & Incidents",
+        nearMisses: "Near Misses",
+        safetyPlans: "Safety Plans",
+        importLogs: "Import Audit Logs"
+      };
+      var data = {};
+      for (var key in sheetNames) {
+        var sheet = ss.getSheetByName(sheetNames[key]);
+        data[key] = [];
+        if (sheet) {
+          var values = sheet.getDataRange().getValues();
+          if (values.length > 1) {
+            var headers = values[0];
+            for (var i = 1; i < values.length; i++) {
+              var obj = {};
+              for (var j = 0; j < headers.length; j++) {
+                obj[headers[j]] = values[i][j];
+              }
+              data[key].push(obj);
+            }
+          }
+        }
+      }
+      return ContentService.createTextOutput(JSON.stringify({ status: "success", data: data })).setMimeType(ContentService.MimeType.JSON);
+    }
+    return ContentService.createTextOutput(JSON.stringify({ status: "success", message: "SHE Apps Script Active" })).setMimeType(ContentService.MimeType.JSON);
+  } catch(err) {
+    return ContentService.createTextOutput(JSON.stringify({ status: "error", message: err.toString() })).setMimeType(ContentService.MimeType.JSON);
+  }
 }`;
 
   useEffect(() => {

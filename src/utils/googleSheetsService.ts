@@ -175,16 +175,18 @@ export const GoogleSheetsService = {
     }
 
     // Apply downloaded data to SHEStorage local state
-    if (Array.isArray(data.ivmsAlarms)) SHEStorage.setIvmsAlarms(data.ivmsAlarms);
-    if (Array.isArray(data.fatigueAlarms)) SHEStorage.setFatigueAlarms(data.fatigueAlarms);
-    if (Array.isArray(data.truckAlarms)) SHEStorage.setTruckAlarms(data.truckAlarms);
-    if (Array.isArray(data.fatigueTruckAlarms)) SHEStorage.setFatigueTruckAlarms(data.fatigueTruckAlarms);
-    if (Array.isArray(data.vehicleFleet)) SHEStorage.setVehicleFleet(data.vehicleFleet);
-    if (Array.isArray(data.fatigueVehicleFleet)) SHEStorage.setFatigueVehicleFleet(data.fatigueVehicleFleet);
-    if (Array.isArray(data.accidents)) SHEStorage.setAccidents(data.accidents);
-    if (Array.isArray(data.nearMisses)) SHEStorage.setNearMisses(data.nearMisses);
-    if (Array.isArray(data.safetyPlans)) SHEStorage.setSafetyPlans(data.safetyPlans);
-    if (Array.isArray(data.importLogs)) SHEStorage.setImportLogs(data.importLogs);
+    if (data && typeof data === 'object') {
+      if (Array.isArray(data.ivmsAlarms)) SHEStorage.setIvmsAlarms(data.ivmsAlarms);
+      if (Array.isArray(data.fatigueAlarms)) SHEStorage.setFatigueAlarms(data.fatigueAlarms);
+      if (Array.isArray(data.truckAlarms)) SHEStorage.setTruckAlarms(data.truckAlarms);
+      if (Array.isArray(data.fatigueTruckAlarms)) SHEStorage.setFatigueTruckAlarms(data.fatigueTruckAlarms);
+      if (Array.isArray(data.vehicleFleet)) SHEStorage.setVehicleFleet(data.vehicleFleet);
+      if (Array.isArray(data.fatigueVehicleFleet)) SHEStorage.setFatigueVehicleFleet(data.fatigueVehicleFleet);
+      if (Array.isArray(data.accidents)) SHEStorage.setAccidents(data.accidents);
+      if (Array.isArray(data.nearMisses)) SHEStorage.setNearMisses(data.nearMisses);
+      if (Array.isArray(data.safetyPlans)) SHEStorage.setSafetyPlans(data.safetyPlans);
+      if (Array.isArray(data.importLogs)) SHEStorage.setImportLogs(data.importLogs);
+    }
 
     const nowStr = new Date().toLocaleString('th-TH', {
       year: 'numeric',
@@ -199,7 +201,7 @@ export const GoogleSheetsService = {
       lastSyncedAt: nowStr,
     });
 
-    return data;
+    return data || {};
   },
 
   /**
@@ -207,9 +209,9 @@ export const GoogleSheetsService = {
    */
   async triggerAutoSync(): Promise<void> {
     const config = this.getConfig();
-    if (config.autoSync && config.spreadsheetId) {
+    if (config.autoSync && (config.webAppUrl || config.spreadsheetId)) {
       try {
-        await this.syncAllData(config.spreadsheetId);
+        await this.syncAllData();
       } catch (err) {
         console.warn('Auto-sync to Google Sheets notice:', err);
       }
