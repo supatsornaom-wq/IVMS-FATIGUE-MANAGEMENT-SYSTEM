@@ -15,6 +15,8 @@ import {
 export interface GoogleSheetsConfig {
   spreadsheetId: string;
   spreadsheetUrl: string;
+  webAppUrl: string;
+  syncMethod: 'oauth' | 'gas';
   autoSync: boolean;
   lastSyncedAt: string | null;
 }
@@ -34,6 +36,8 @@ export const GoogleSheetsService = {
     return {
       spreadsheetId: '',
       spreadsheetUrl: '',
+      webAppUrl: '',
+      syncMethod: 'gas',
       autoSync: true,
       lastSyncedAt: null,
     };
@@ -68,38 +72,53 @@ export const GoogleSheetsService = {
     return result;
   },
 
-  async syncAllData(spreadsheetId?: string): Promise<{ success: boolean; lastSyncedAt: string }> {
-    const targetId = spreadsheetId || this.getConfig().spreadsheetId;
-    if (!targetId) {
-      throw new Error('ไม่พบ Spreadsheet ID กรุณาเชื่อมต่อหรือสร้าง Google Sheet ใหม่');
-    }
+  async syncAllData(spreadsheetIdOrUrl?: string): Promise<{ success: boolean; lastSyncedAt: string }> {
+    const config = this.getConfig();
+    const webAppUrl = config.webAppUrl || (spreadsheetIdOrUrl && spreadsheetIdOrUrl.startsWith('http') ? spreadsheetIdOrUrl : '');
+    const targetId = config.spreadsheetId || (spreadsheetIdOrUrl && !spreadsheetIdOrUrl.startsWith('http') ? spreadsheetIdOrUrl : '');
 
-    // Collect all data from SHEStorage
-    const payload = {
-      spreadsheetId: targetId,
-      data: {
-        ivmsAlarms: SHEStorage.getIvmsAlarms(),
-        fatigueAlarms: SHEStorage.getFatigueAlarms(),
-        truckAlarms: SHEStorage.getTruckAlarms(),
-        fatigueTruckAlarms: SHEStorage.getFatigueTruckAlarms(),
-        vehicleFleet: SHEStorage.getVehicleFleet(),
-        fatigueVehicleFleet: SHEStorage.getFatigueVehicleFleet(),
-        accidents: SHEStorage.getAccidents(),
-        nearMisses: SHEStorage.getNearMisses(),
-        safetyPlans: SHEStorage.getSafetyPlans(),
-        importLogs: SHEStorage.getImportLogs(),
-      },
+    const dataPayload = {
+      ivmsAlarms: SHEStorage.getIvmsAlarms(),
+      fatigueAlarms: SHEStorage.getFatigueAlarms(),
+      truckAlarms: SHEStorage.getTruckAlarms(),
+      fatigueTruckAlarms: SHEStorage.getFatigueTruckAlarms(),
+      vehicleFleet: SHEStorage.getVehicleFleet(),
+      fatigueVehicleFleet: SHEStorage.getFatigueVehicleFleet(),
+      accidents: SHEStorage.getAccidents(),
+      nearMisses: SHEStorage.getNearMisses(),
+      safetyPlans: SHEStorage.getSafetyPlans(),
+      importLogs: SHEStorage.getImportLogs(),
     };
 
-    const response = await fetch('/api/sheets/sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    // If Google Apps Script Web App URL is provided
+    if (webAppUrl) {
+      const response = await fetch(webAppUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'sync', data: dataPayload }),
+      });
+      const result = await response.json();
+      if (!result || result.status !== 'success') {
+        throw new Error(result.message || 'ไม่สามารถซิงค์ไปยัง Google Apps Script Web App ได้');
+      }
+    } else {
+      if (!targetId) {
+        throw new Error('ไม่พบ Spreadsheet ID หรือ Web App URL กรุณาตั้งค่าการเชื่อมต่อ');
+      }
 
-    const result = await response.json();
-    if (!response.ok || !result.success) {
-      throw new Error(result.error || 'Failed to sync data to Google Sheets');
+      const response = await fetch('/api/sheets/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          spreadsheetId: targetId,
+          data: dataPayload,
+        }),
+      });
+
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || 'Failed to sync data to Google Sheets');
+      }
     }
 
     const nowStr = new Date().toLocaleString('th-TH', {
@@ -112,15 +131,13 @@ export const GoogleSheetsService = {
     });
 
     this.saveConfig({
-      spreadsheetId: targetId,
-      spreadsheetUrl: result.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${targetId}/edit`,
       lastSyncedAt: nowStr,
     });
 
     return { success: true, lastSyncedAt: nowStr };
   },
 
-  async readAllData(spreadsheetId?: string): Promise<{
+  async readAllData(): Promise<{
     ivmsAlarms: IvmsAlarmRecord[];
     fatigueAlarms: IvmsAlarmRecord[];
     truckAlarms: TruckAlarmRecord[];
@@ -132,19 +149,30 @@ export const GoogleSheetsService = {
     safetyPlans: SafetyPlanItem[];
     importLogs: ImportLogEntry[];
   }> {
-    const targetId = spreadsheetId || this.getConfig().spreadsheetId;
-    if (!targetId) {
-      throw new Error('ไม่พบ Spreadsheet ID');
+    const config = this.getConfig();
+    let data: any = null;
+
+    if (config.webAppUrl) {
+      const response = await fetch(`${config.webAppUrl}?action=read`);
+      const result = await response.json();
+      if (!result || result.status !== 'success') {
+        throw new Error(result.message || 'ไม่สามารถอ่านข้อมูลจาก Google Apps Script Web App ได้');
+      }
+      data = result.data;
+    } else {
+      const targetId = config.spreadsheetId;
+      if (!targetId) {
+        throw new Error('ไม่พบ Spreadsheet ID หรือ Web App URL');
+      }
+
+      const response = await fetch(`/api/sheets/read?spreadsheetId=${encodeURIComponent(targetId)}`);
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(result.error || 'Failed to read data from Google Sheets');
+      }
+      data = result.data;
     }
-
-    const response = await fetch(`/api/sheets/read?spreadsheetId=${encodeURIComponent(targetId)}`);
-    const result = await response.json();
-
-    if (!response.ok || !result.success) {
-      throw new Error(result.error || 'Failed to read data from Google Sheets');
-    }
-
-    const data = result.data;
 
     // Apply downloaded data to SHEStorage local state
     if (Array.isArray(data.ivmsAlarms)) SHEStorage.setIvmsAlarms(data.ivmsAlarms);
@@ -168,8 +196,6 @@ export const GoogleSheetsService = {
     });
 
     this.saveConfig({
-      spreadsheetId: targetId,
-      spreadsheetUrl: result.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${targetId}/edit`,
       lastSyncedAt: nowStr,
     });
 
